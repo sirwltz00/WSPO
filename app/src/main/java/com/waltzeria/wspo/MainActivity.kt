@@ -66,6 +66,7 @@ class MainActivity : ComponentActivity() {
     private var bpm by mutableIntStateOf(120)
     private var length by mutableIntStateOf(4)
     private var playhead by mutableFloatStateOf(-1f)
+    private var status by mutableStateOf("Ready")
     private var selected by mutableStateOf(setOf<Note>())
     private var snap by mutableIntStateOf(1)
     private var showVelocity by mutableStateOf(true)
