@@ -6,7 +6,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts.CreateDocument
 import androidx.compose.foundation.*
-import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
@@ -20,6 +20,9 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.PointerInputScope
+import androidx.compose.ui.geometry.Rect
+import kotlin.math.*
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -63,9 +66,14 @@ class MainActivity : ComponentActivity() {
     private var bpm by mutableIntStateOf(120)
     private var length by mutableIntStateOf(4)
     private var playhead by mutableFloatStateOf(-1f)
-    private var selected by mutableStateOf<Note?>(null)
-    private var confirmClear by mutableStateOf(false)
-    private var status by mutableStateOf("Ready")
+    private var selected by mutableStateOf(setOf<Note>())
+    private var snap by mutableIntStateOf(1)
+    private var showVelocity by mutableStateOf(true)
+    private var box by mutableStateOf<Rect?>(null)
+    private var clipboard = listOf<Note>()
+    private val undo = mutableStateListOf<List<Note>>()
+    private val redo = mutableStateListOf<List<Note>>()
+    private var preview: AudioTrack? = null
     private var track: AudioTrack? = null
     private var request = 0
 
@@ -101,7 +109,7 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    override fun onStop() { stop(); save(); super.onStop() }
+    override fun onStop() { preview?.release(); preview = null; stop(); save(); super.onStop() }
 
     private fun render(done: (ByteArray) -> Unit) {
         val data = notes.flatMap { listOf(it.midi, it.start, it.len, it.vel) }.toIntArray()
@@ -119,16 +127,8 @@ class MainActivity : ComponentActivity() {
         render { wav ->
             if (mine != request) return@render
             runCatching {
-                val size = wav.size - 44
-                val t = AudioTrack.Builder()
-                    .setAudioFormat(AudioFormat.Builder().setSampleRate(SR)
-                        .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
-                        .setChannelMask(AudioFormat.CHANNEL_OUT_STEREO).build())
-                    .setTransferMode(AudioTrack.MODE_STATIC)
-                    .setBufferSizeInBytes(size).build()
-                t.write(wav, 44, size)
-                t.play()
-                track = t
+                preview?.release(); preview = null
+                track = startTrack(wav)
                 status = "Playing"
             }.onFailure { status = "Audio failed: ${it.message}. Press Play to retry." }
         }
@@ -166,37 +166,162 @@ class MainActivity : ComponentActivity() {
 
     private fun edit(action: () -> Unit) { stop(); action(); save() }
 
-    private fun replace(old: Note, new: Note) = edit {
-        val i = notes.indexOf(old)
-        if (i >= 0) { notes[i] = new; selected = new }
+    private fun startTrack(wav: ByteArray) = AudioTrack.Builder()
+        .setAudioFormat(AudioFormat.Builder().setSampleRate(SR)
+            .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+            .setChannelMask(AudioFormat.CHANNEL_OUT_STEREO).build())
+        .setTransferMode(AudioTrack.MODE_STATIC)
+        .setBufferSizeInBytes(wav.size - 44).build()
+        .also { it.write(wav, 44, wav.size - 44); it.play() }
+
+    private fun audition(midi: Int) {
+        if (track != null) return
+        thread {
+            val wav = renderWav(intArrayOf(midi, 0, 2, 90), 120, SR)
+            runOnUiThread { runCatching { preview?.release(); preview = startTrack(wav) } }
+        }
     }
 
-    private fun room(n: Note) =
-        (notes.filter { it.midi == n.midi && it.start > n.start }.minOfOrNull { it.start } ?: STEPS) - n.start
+    private fun snapshot() {
+        stop()
+        undo.add(notes.toList())
+        redo.clear()
+        if (undo.size > 100) undo.removeAt(0)
+    }
 
-    private fun tapGrid(midi: Int, step: Int) {
-        val hit = notes.firstOrNull { it.midi == midi && step >= it.start && step < it.start + it.len }
-        when {
-            hit == null -> edit {
-                val n = Note(midi, step, 1)
-                val added = n.copy(len = minOf(length, room(n)))
-                notes.add(added)
-                selected = added
+    private fun put(changed: List<Note>, rest: List<Note>) {
+        val all = (changed + rest).distinctBy { it.midi to it.start }
+        notes.clear()
+        notes.addAll(all)
+        selected = changed.toSet()
+    }
+
+    private fun transform(change: (Note) -> Note?) {
+        val (picked, rest) = notes.partition { it in selected }
+        snapshot(); put(picked.mapNotNull(change), rest); save()
+    }
+
+    private fun history(from: MutableList<List<Note>>, to: MutableList<List<Note>>) {
+        if (from.isEmpty()) return
+        stop()
+        to.add(notes.toList())
+        put(emptyList(), from.removeAt(from.lastIndex))
+        save()
+    }
+
+    private fun paste(step: Int, midi: Int) {
+        if (clipboard.isEmpty()) return
+        val ds = step / snap * snap - clipboard.minOf { it.start }
+        val dm = midi - clipboard.maxOf { it.midi }
+        val added = clipboard.map { it.copy(midi = it.midi + dm, start = it.start + ds) }
+            .filter { it.midi >= LOW && it.start < STEPS }
+            .map { it.copy(len = min(it.len, STEPS - it.start)) }
+        snapshot(); put(added, notes.toList()); save()
+    }
+
+    private suspend fun PointerInputScope.gridGestures() = awaitEachGesture {
+        val down = awaitFirstDown()
+        val cw = size.width / STEPS.toFloat()
+        val rh = size.height / ROWS.toFloat()
+        val step = (down.position.x / cw).toInt().coerceIn(0, STEPS - 1)
+        val midi = HIGH - (down.position.y / rh).toInt().coerceIn(0, ROWS - 1)
+        val hit = notes.lastOrNull { it.midi == midi && step >= it.start && step < it.start + it.len }
+        var end = 0 // 0 held, 1 lifted, 2 dragged
+        withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) {
+            while (end == 0) {
+                val c = awaitPointerEvent().changes.firstOrNull { it.id == down.id }
+                if (c == null || !c.pressed) end = 1
+                else if ((c.position - down.position).getDistance() > viewConfiguration.touchSlop) end = 2
+                if (hit != null) c?.consume()
             }
-            hit == selected -> edit { notes.remove(hit); selected = null }
-            else -> selected = hit
         }
+        if (hit != null) {
+            if (end == 1) {
+                selected = setOf(hit); audition(hit.midi)
+            } else if (end == 0) {
+                selected = setOf(hit); transform { null } // hold a note to delete
+            } else {
+                val resize = down.position.x > (hit.start + hit.len) * cw - min(20.dp.toPx(), hit.len * cw * 0.4f)
+                if (hit !in selected) selected = setOf(hit)
+                val (picked, rest) = notes.partition { it in selected }
+                snapshot()
+                var newLength = hit.len
+                var pitch = hit.midi
+                drag(down.id) { c ->
+                    c.consume()
+                    var ds = ((c.position.x - down.position.x) / cw / snap).roundToInt() * snap
+                    if (resize) {
+                        newLength = (hit.len + ds).coerceIn(1, STEPS - hit.start)
+                        put(picked.map { it.copy(len = (it.len + ds).coerceIn(1, STEPS - it.start)) }, rest)
+                    } else {
+                        ds = ds.coerceIn(-picked.minOf { it.start }, STEPS - picked.maxOf { it.start + it.len })
+                        val dm = ((down.position.y - c.position.y) / rh).roundToInt()
+                            .coerceIn(LOW - picked.minOf { it.midi }, HIGH - picked.maxOf { it.midi })
+                        pitch = hit.midi + dm
+                        put(picked.map { it.copy(midi = it.midi + dm, start = it.start + ds) }, rest)
+                    }
+                }
+                if (resize) length = newLength
+                save()
+                audition(pitch)
+            }
+        } else if (end == 1) {
+            if (selected.isNotEmpty()) selected = setOf()
+            else {
+                val start = step / snap * snap
+                snapshot()
+                put(listOf(Note(midi, start, min(length, STEPS - start))), notes.toList())
+                selected = setOf()
+                save()
+                audition(midi)
+            }
+        } else if (end == 0) {
+            status = "Drag to select, or lift to paste"
+            val a = down.position
+            drag(down.id) { c ->
+                c.consume()
+                val b = c.position
+                box = Rect(min(a.x, b.x), min(a.y, b.y), max(a.x, b.x), max(a.y, b.y))
+            }
+            val r = box
+            if (r == null || max(r.width, r.height) < viewConfiguration.touchSlop) paste(step, midi)
+            else selected = notes.filter {
+                r.overlaps(Rect(it.start * cw, (HIGH - it.midi) * rh, (it.start + it.len) * cw, (HIGH - it.midi + 1) * rh))
+            }.toSet()
+            box = null
+        }
+    }
+
+    private suspend fun PointerInputScope.velocityGestures() = awaitEachGesture {
+        val down = awaitFirstDown()
+        down.consume()
+        val width = size.width
+        val height = size.height
+        fun paint(x: Float, y: Float) {
+            val s = (x * STEPS / width).toInt()
+            val v = (127 * (1 - y / height)).toInt().coerceIn(1, 127)
+            val only = notes.any { it.start == s && it in selected }
+            for (i in notes.indices) {
+                val n = notes[i]
+                if (n.start == s && (!only || n in selected)) {
+                    val updated = n.copy(vel = v)
+                    if (n in selected) selected = selected - n + updated
+                    notes[i] = updated
+                }
+            }
+        }
+        snapshot()
+        paint(down.position.x, down.position.y)
+        drag(down.id) { it.consume(); paint(it.position.x, it.position.y) }
+        save()
     }
 
     @Composable
     private fun Studio() {
         Column(Modifier.background(Black).safeDrawingPadding()) {
             TopBar()
-            Row(Modifier.weight(1f)) {
-                Inspector()
-                Editor(Modifier.weight(1f))
-            }
-            Text("$status  |  ${notes.size} notes  |  48 kHz stereo", color = Muted, fontSize = 10.sp,
+            Editor(Modifier.weight(1f))
+            Text("$status  |  ${notes.size} notes", color = Muted, fontSize = 10.sp,
                 modifier = Modifier.padding(horizontal = 10.dp))
         }
     }
@@ -242,61 +367,41 @@ class MainActivity : ComponentActivity() {
             Transport(false)
             Transport(true)
             Text(position(playhead.toInt().coerceAtLeast(0)), color = Ice, fontSize = 18.sp,
-                modifier = Modifier.background(Black, RoundedCornerShape(6.dp)).padding(horizontal = 14.dp, vertical = 4.dp))
+                modifier = Modifier.background(Black, RoundedCornerShape(6.dp)).padding(horizontal = 10.dp, vertical = 4.dp))
+            Chip("Undo", enabled = undo.isNotEmpty()) { history(undo, redo) }
+            Chip("Redo", enabled = redo.isNotEmpty()) { history(redo, undo) }
+            Chip("Snap " + mapOf(1 to "1/16", 2 to "1/8", 4 to "1/4", 16 to "bar")[snap]) {
+                snap = when (snap) { 1 -> 2; 2 -> 4; 4 -> 16; else -> 1 }
+            }
+            Chip("Velocity", showVelocity) { showVelocity = !showVelocity }
             Chip("−") { edit { bpm = (bpm - 5).coerceAtLeast(40) } }
             Text("$bpm BPM", fontSize = 13.sp)
             Chip("+") { edit { bpm = (bpm + 5).coerceAtMost(240) } }
-            Spacer(Modifier.width(6.dp))
-            listOf(1 to "1/16", 2 to "1/8", 4 to "1/4", 8 to "1/2", 16 to "1/1").forEach { (steps, label) ->
-                Chip(label, length == steps) { length = steps }
-            }
-            Spacer(Modifier.width(6.dp))
-            Chip(if (confirmClear) "Confirm clear" else "Clear", confirmClear) {
-                if (confirmClear) edit { notes.clear(); selected = null }
-                confirmClear = !confirmClear
-            }
             Chip("Export WAV", enabled = notes.isNotEmpty()) { exporter.launch("WSPO.wav") }
+            Chip("Clear", enabled = notes.isNotEmpty()) { snapshot(); put(emptyList(), emptyList()); save() }
         }
     }
 
     @Composable
-    private fun Stepper(label: String, value: Int, minus: () -> Unit, plus: () -> Unit) {
-        Text(label, color = Muted, fontSize = 11.sp)
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Chip("−", onClick = minus)
-            Text("$value", Modifier.weight(1f), textAlign = TextAlign.Center, fontSize = 13.sp)
-            Chip("+", onClick = plus)
-        }
-    }
-
-    @Composable
-    private fun Inspector() {
-        Column(
-            Modifier.width(148.dp).fillMaxHeight().background(Panel)
-                .verticalScroll(rememberScrollState()).padding(10.dp),
-            Arrangement.spacedBy(6.dp)
+    private fun SelectionBar(modifier: Modifier) {
+        Row(
+            modifier.padding(4.dp).background(Panel, RoundedCornerShape(8.dp))
+                .border(1.dp, Cerulean, RoundedCornerShape(8.dp)).padding(4.dp),
+            Arrangement.spacedBy(4.dp)
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.size(4.dp, 32.dp).background(Cerulean))
-                Column(Modifier.padding(start = 8.dp)) {
-                    Text("Violin", fontSize = 15.sp, fontWeight = FontWeight.Bold)
-                    Text("Physical model", color = Muted, fontSize = 10.sp)
-                }
+            Chip("Copy") {
+                clipboard = notes.filter { it in selected }
+                selected = setOf()
+                status = "Copied. Hold an empty spot to paste"
             }
-            HorizontalDivider(color = Line)
-            val n = selected
-            if (n == null) {
-                Text("Tap a note to edit it. Tap it again to delete.", color = Muted, fontSize = 11.sp)
-            } else {
-                Text("${name(n.midi)} at ${position(n.start)}", color = Ice, fontSize = 14.sp)
-                Stepper("Length in 16ths", n.len,
-                    { replace(n, n.copy(len = (n.len - 1).coerceAtLeast(1))) },
-                    { replace(n, n.copy(len = (n.len + 1).coerceAtMost(room(n)))) })
-                Stepper("Velocity", n.vel,
-                    { replace(n, n.copy(vel = (n.vel - 8).coerceAtLeast(1))) },
-                    { replace(n, n.copy(vel = (n.vel + 8).coerceAtMost(127))) })
-                Chip("Delete note") { edit { notes.remove(n); selected = null } }
+            Chip("Delete") { transform { null } }
+            Chip("Quantize") {
+                transform { it.copy(start = min((it.start.toFloat() / snap).roundToInt() * snap, STEPS - it.len)) }
             }
+            listOf("−1" to -1, "+1" to 1, "−Oct" to -12, "+Oct" to 12).forEach { (label, d) ->
+                Chip(label) { transform { it.copy(midi = (it.midi + d).coerceIn(LOW, HIGH)) } }
+            }
+            Chip("✕") { selected = setOf() }
         }
     }
 
@@ -326,11 +431,12 @@ class MainActivity : ComponentActivity() {
                     }
                 }
             }
-            Row(Modifier.weight(1f).verticalScroll(v)) {
+            Box(Modifier.weight(1f)) {
+            Row(Modifier.verticalScroll(v)) {
                 Column {
                     for (m in HIGH downTo LOW) Box(
                         Modifier.size(KEYS, ROW).background(if (isBlack(m)) Black else Color(0xFFD9DEE4))
-                            .border(0.5.dp, Line),
+                            .border(0.5.dp, Line).clickable { audition(m) },
                         Alignment.CenterEnd
                     ) {
                         if (!isBlack(m)) Text(name(m), Modifier.padding(end = 4.dp),
@@ -339,11 +445,7 @@ class MainActivity : ComponentActivity() {
                 }
                 Box(Modifier.weight(1f).horizontalScroll(h)) {
                     Canvas(Modifier.size(CELL * STEPS, ROW * ROWS).pointerInput(Unit) {
-                        detectTapGestures { p ->
-                            val s = (p.x * STEPS / size.width).toInt().coerceIn(0, STEPS - 1)
-                            val r = (p.y * ROWS / size.height).toInt().coerceIn(0, ROWS - 1)
-                            tapGrid(HIGH - r, s)
-                        }
+                        gridGestures()
                     }) {
                         val cw = size.width / STEPS
                         val rh = size.height / ROWS
@@ -353,31 +455,31 @@ class MainActivity : ComponentActivity() {
                             if (s % 16 == 0) Muted else if (s % 4 == 0) Line else Black,
                             Offset(s * cw, 0f), Offset(s * cw, size.height), if (s % 16 == 0) 2f else 1f)
                         notes.forEach {
-                            drawRoundRect(if (it == selected) Ice else Cerulean,
-                                Offset(it.start * cw + 1, (HIGH - it.midi) * rh + 2),
+                            val x = it.start * cw
+                            val y = (HIGH - it.midi) * rh
+                            drawRoundRect(if (it in selected) Ice else Cerulean, Offset(x + 1, y + 2),
                                 Size(it.len * cw - 2, rh - 4), CornerRadius(6f))
+                            val grip = x + it.len * cw - 8
+                            drawLine(Black, Offset(grip, y + 7), Offset(grip, y + rh - 7), 3f)
                         }
+                        box?.let { drawRect(Cerulean.copy(alpha = 0.3f), it.topLeft, it.size) }
                         if (playhead >= 0) drawLine(Color.White, Offset(playhead * cw, 0f),
                             Offset(playhead * cw, size.height), 3f)
                     }
                 }
             }
-            Row(Modifier.height(56.dp).background(Panel)) {
+                if (selected.isNotEmpty() && box == null) SelectionBar(Modifier.align(Alignment.TopCenter))
+            }
+            if (showVelocity) Row(Modifier.height(64.dp).background(Panel)) {
                 Box(Modifier.width(KEYS).fillMaxHeight(), Alignment.Center) {
                     Text("Velocity", color = Muted, fontSize = 10.sp)
                 }
                 Box(Modifier.weight(1f).horizontalScroll(h)) {
-                    Canvas(Modifier.size(CELL * STEPS, 56.dp).pointerInput(Unit) {
-                        detectTapGestures { p ->
-                            val s = (p.x * STEPS / size.width).toInt()
-                            val n = selected?.takeIf { it.start == s } ?: notes.firstOrNull { it.start == s }
-                            if (n != null) replace(n, n.copy(vel = (127 * (1 - p.y / size.height)).toInt().coerceIn(1, 127)))
-                        }
-                    }) {
+                    Canvas(Modifier.size(CELL * STEPS, 64.dp).pointerInput(Unit) { velocityGestures() }) {
                         val cw = size.width / STEPS
-                        notes.sortedBy { it == selected }.forEach {
+                        notes.sortedBy { it in selected }.forEach {
                             val top = size.height * (1 - it.vel / 127f)
-                            drawRect(if (it == selected) Ice else Cerulean, Offset(it.start * cw + 2, top),
+                            drawRect(if (it in selected) Ice else Cerulean, Offset(it.start * cw + 2, top),
                                 Size(8.dp.toPx(), size.height - top))
                         }
                     }
