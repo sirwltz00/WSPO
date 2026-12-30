@@ -737,8 +737,7 @@ class MainActivity : ComponentActivity() {
                         val y = top + t * lane - ay
                         drawRect(Panel, Offset(0f, y), Size(left, lane - 2))
                         drawRect(Cerulean, Offset(0f, y), Size(4.dp.toPx(), lane - 2))
-                        drawText(measurer.measure("Violin ${t + 1}" + if (t in silent) "
-Muted" else "",
+                        drawText(measurer.measure("Violin ${t + 1}" + if (t in silent) "\nMuted" else "",
                             TextStyle(color = Color.White, fontSize = 12.sp)),
                             topLeft = Offset(12.dp.toPx(), y + 8.dp.toPx()))
                     }

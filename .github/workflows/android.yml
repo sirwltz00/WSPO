@@ -15,7 +15,11 @@ jobs:
       - name: DSP tests
         run: g++ -std=c++17 -O2 app/src/test/cpp/test.cpp -o dsp_test && ./dsp_test
       - name: Build APK
-        run: chmod +x gradlew && ./gradlew :app:assembleDebug --no-daemon
+        shell: bash
+        run: chmod +x gradlew && ./gradlew :app:assembleDebug --no-daemon 2>&1 | tee build.log
+      - name: Show compile errors
+        if: failure()
+        run: grep '^e:' build.log || true
       - uses: actions/upload-artifact@v6
         with:
           name: WSPO-debug-APK
