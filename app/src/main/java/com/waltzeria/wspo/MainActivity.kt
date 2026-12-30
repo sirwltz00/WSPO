@@ -163,7 +163,6 @@ class MainActivity : ComponentActivity() {
             return
         }
         reset(f.nameWithoutExtension)
-        name = getPreferences(MODE_PRIVATE).getString("name", "Untitled")!!
         load()
         save()
         status = "Opened ${f.name}"
@@ -278,6 +277,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         System.loadLibrary("wspo")
+        name = getPreferences(MODE_PRIVATE).getString("name", "Untitled")!!
         load()
         hideBars()
         panY = 216 * resources.displayMetrics.density
