@@ -21,6 +21,9 @@ Local build: JDK 17 and Android SDK, then `./gradlew :app:assembleDebug`.
 ## Project window
 Tap an empty lane to add a clip. Tap a clip for Edit, Cut at line, Duplicate, Delete. Drag to move, drag its right end to resize, hold to delete. Double-tap a clip or track name to open the piano roll; drag its handle down to close. Hold a track name to mute. Audio clips are not implemented.
 
+## Files
+Projects are `.po` files (JSON) in `Android/data/com.waltzeria.wspo/files/Projects`, autosaved after each edit. `MIDI` and `Exports` sit beside it. Uninstalling the app deletes these folders; use **Copy out** for backups. MIDI import snaps to 1/16, skips drums, moves out-of-range notes by octaves and reads the first tempo only.
+
 ## Model
 Two delay lines, a lossy bridge filter, a friction curve for stick-slip and three body resonances. Each note is an independent voice. Fixed bow position and vibrato; tested G3 to E6. It sounds like a synthetic bowed string, not a commercial violin model.
 

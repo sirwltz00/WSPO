@@ -23,6 +23,13 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.PointerInputScope
 import androidx.compose.ui.geometry.Rect
 import kotlin.math.*
+import java.io.File
+import android.net.Uri
+import android.provider.OpenableColumns
+import androidx.activity.compose.BackHandler
+import androidx.activity.result.contract.ActivityResultContracts.OpenDocument
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.PointerInputChange
 import androidx.compose.ui.graphics.drawscope.clipRect
@@ -49,8 +56,10 @@ data class Note(val midi: Int, val start: Int, val len: Int, val vel: Int = 90)
 
 data class Clip(val id: Int, val track: Int, val start: Int, val len: Int, val notes: List<Note>)
 
-private val HEAD = 96.dp
-private val LANE = 56.dp
+private val Danger = Color(0xFF8E2530)
+private val TrackColors = listOf(Color(0xFF009FD9), Color(0xFF00A7A0), Color(0xFF4C7DF0), Color(0xFF7A6FE0))
+private val HEAD = 120.dp
+private val LANE = 64.dp
 private val STEP = 4.dp
 private const val SR = 48000
 private const val LOW = 55
@@ -114,10 +123,155 @@ class MainActivity : ComponentActivity() {
     private var track: AudioTrack? = null
     private var request = 0
 
-    private val exporter = registerForActivityResult(CreateDocument("audio/wav")) { uri ->
-        if (uri != null) render { wav ->
-            status = runCatching { contentResolver.openOutputStream(uri, "wt")!!.use { it.write(wav) } }
-                .fold({ "WAV exported" }, { "Export failed: ${it.message}" })
+    private var name by mutableStateOf("Untitled")
+    private var home by mutableStateOf(false)
+    private var stamp by mutableIntStateOf(0)
+    private var outgoing: File? = null
+
+    private val importer = registerForActivityResult(OpenDocument()) { uri -> if (uri != null) receive(uri) }
+
+    private val copier = registerForActivityResult(CreateDocument("application/octet-stream")) { uri ->
+        val f = outgoing
+        if (uri != null && f != null) status = runCatching {
+            contentResolver.openOutputStream(uri, "wt")!!.use { it.write(f.readBytes()) }
+        }.fold({ "Copied ${f.name}" }, { "Copy failed: ${it.message}" })
+    }
+
+    // Android/data/com.waltzeria.wspo/files/<sub>
+    private fun dir(sub: String) = File(getExternalFilesDir(null) ?: filesDir, sub).apply { mkdirs() }
+
+    private fun unique(base: String): String {
+        var n = base
+        var i = 2
+        while (File(dir("Projects"), "$n.po").exists()) n = "$base ${i++}"
+        return n
+    }
+
+    private fun reset(newName: String) {
+        halt()
+        name = newName
+        editing = null; chosen = null; selected = setOf()
+        notes.clear(); clips.clear(); undo.clear(); redo.clear()
+        silent = setOf(); tracks = 1; bpm = 120
+        playhead = 0f; ax = 0f; ay = 0f
+        home = false
+    }
+
+    private fun openProject(f: File) {
+        if (runCatching { JSONObject(f.readText()).getJSONArray("clips") }.isFailure) {
+            status = "${f.name} is not a WSPO project"
+            return
+        }
+        reset(f.nameWithoutExtension)
+        name = getPreferences(MODE_PRIVATE).getString("name", "Untitled")!!
+        load()
+        save()
+        status = "Opened ${f.name}"
+    }
+
+    private fun saveAs(wanted: String) {
+        val clean = wanted.trim().map { if (it.isLetterOrDigit() || it in " -_") it else '_' }.joinToString("")
+        if (clean.isNotEmpty() && clean != name) name = unique(clean)
+        status = "Saved"
+        save()
+    }
+
+    private fun openMidi(f: File) {
+        runCatching {
+            val (tempo, parts) = readMidi(f.readBytes())
+            require(parts.isNotEmpty()) { "no notes found" }
+            reset(unique(f.nameWithoutExtension))
+            if (tempo > 0) bpm = tempo.coerceIn(40, 240)
+            tracks = parts.size
+            parts.forEachIndexed { i, part ->
+                val end = part.maxOf { it.start + it.len }
+                clips.add(Clip(i + 1, i, 0, (end + 15) / 16 * 16, part.distinctBy { it.midi to it.start }))
+            }
+            status = "Imported ${f.name}"
+            save()
+        }.onFailure { status = "MIDI import failed: ${it.message}" }
+    }
+
+    // Standard MIDI file -> tempo and one note list per track and channel, snapped to 16ths.
+    private fun readMidi(d: ByteArray): Pair<Int, List<List<Note>>> {
+        require(d.size > 14 && String(d, 0, 4) == "MThd") { "not a MIDI file" }
+        var p = 4
+        fun u8() = d[p++].toInt() and 255
+        fun num(n: Int): Int { var v = 0; repeat(n) { v = (v shl 8) or u8() }; return v }
+        fun vlq(): Int { var v = 0; do { val b = u8(); v = (v shl 7) or (b and 127) } while (b and 128 != 0); return v }
+        val head = num(4)
+        num(4)
+        val division = num(2)
+        require(division in 1..0x7FFF) { "unsupported MIDI timing" }
+        p = 8 + head
+        var tempo = 0
+        var track = 0
+        val parts = mutableMapOf<Int, MutableList<Note>>()
+        while (p + 8 <= d.size) {
+            val id = String(d, p, 4)
+            p += 4
+            val length = num(4)
+            val end = min(d.size, p + length)
+            if (id != "MTrk") { p = end; continue }
+            var tick = 0L
+            var running = 0
+            val held = mutableMapOf<Int, Pair<Long, Int>>()
+            while (p < end) {
+                tick += vlq()
+                var b = u8()
+                if (b < 128) { p--; b = running }
+                if (b == 0xFF) {
+                    val type = u8()
+                    val n = vlq()
+                    if (type == 0x51 && n == 3 && tempo == 0) tempo = 60_000_000 / max(1, num(3)) else p += n
+                } else if (b == 0xF0 || b == 0xF7) {
+                    val n = vlq()
+                    p += n
+                } else {
+                    running = b
+                    val kind = b and 0xF0
+                    val channel = b and 15
+                    val key = u8()
+                    val vel = if (kind == 0xC0 || kind == 0xD0) 0 else u8()
+                    if ((kind == 0x90 || kind == 0x80) && channel != 9) {
+                        held.remove(channel * 128 + key)?.let { (from, v) ->
+                            val start = (from * 4.0 / division).roundToInt()
+                            val len = max(1, (tick * 4.0 / division).roundToInt() - start)
+                            var m = key
+                            while (m < LOW) m += 12
+                            while (m > HIGH) m -= 12
+                            parts.getOrPut(track * 16 + channel) { mutableListOf() }.add(Note(m, start, len, v))
+                        }
+                        if (kind == 0x90 && vel > 0) held[channel * 128 + key] = tick to vel
+                    }
+                }
+            }
+            p = end
+            track++
+        }
+        return tempo to parts.values.toList()
+    }
+
+    private fun receive(uri: Uri) {
+        runCatching {
+            var label = "import"
+            contentResolver.query(uri, null, null, null, null)?.use { c ->
+                if (c.moveToFirst()) label = c.getString(c.getColumnIndexOrThrow(OpenableColumns.DISPLAY_NAME))
+            }
+            val bytes = contentResolver.openInputStream(uri)!!.use { it.readBytes() }
+            val midi = bytes.size > 4 && String(bytes, 0, 4) == "MThd"
+            val base = File(label).nameWithoutExtension
+            val target = if (midi) File(dir("MIDI"), "$base.mid") else File(dir("Projects"), "${unique(base)}.po")
+            target.writeBytes(bytes)
+            stamp++
+            if (midi) openMidi(target) else openProject(target)
+        }.onFailure { status = "Import failed: ${it.message}" }
+    }
+
+    private fun exportWav() {
+        render { wav ->
+            status = runCatching { File(dir("Exports"), "$name.wav").writeBytes(wav) }
+                .fold({ "$name.wav saved in Files, under Exports" }, { "Export failed: ${it.message}" })
         }
     }
 
@@ -211,11 +365,17 @@ class MainActivity : ComponentActivity() {
         }
         val json = JSONObject().put("schema", 2).put("tempo", bpm).put("tracks", tracks)
             .put("muted", JSONArray(silent.toList())).put("clips", list)
-        getPreferences(MODE_PRIVATE).edit().putString("project", json.toString()).apply()
+        runCatching {
+            val tmp = File(dir("Projects"), "$name.tmp")
+            tmp.writeText(json.toString())
+            check(tmp.renameTo(File(dir("Projects"), "$name.po")))
+        }.onFailure { status = "Save failed: ${it.message}" }
+        getPreferences(MODE_PRIVATE).edit().putString("name", name).apply()
     }
 
     private fun load() = runCatching {
-        val json = JSONObject(getPreferences(MODE_PRIVATE).getString("project", "{}")!!)
+        val file = File(dir("Projects"), "$name.po")
+        val json = JSONObject(if (file.exists()) file.readText() else "{}")
         bpm = json.optInt("tempo", 120).coerceIn(40, 240)
         tracks = json.optInt("tracks", 1).coerceAtLeast(1)
         val m = json.optJSONArray("muted") ?: JSONArray()
@@ -557,7 +717,7 @@ class MainActivity : ComponentActivity() {
                 val left = HEAD.toPx()
                 ax = max(0f, (ax + old.x - left) * nz / az - mid.x + left)
                 ay = (ay + old.y - mid.y)
-                    .coerceIn(0f, max(0f, tracks * LANE.toPx() - size.height + RULER.toPx()))
+                    .coerceIn(0f, max(0f, (tracks + 1) * LANE.toPx() - size.height + RULER.toPx()))
                 az = nz
             }
             e.changes.forEach { it.consume() }
@@ -615,9 +775,12 @@ class MainActivity : ComponentActivity() {
                 save()
             }
         } else if (mode == 2) arrangerMove()
-        else if (row >= 0 && row < tracks) {
+        else if (row == tracks && mode == 1) {
+            tracks++
+            save()
+        } else if (row >= 0 && row < tracks) {
             if (head) {
-                if (mode == 0) {
+                if (mode == 1 && pos.x > left - 52.dp.toPx()) {
                     halt()
                     silent = if (row in silent) silent - row else silent + row
                     save()
@@ -640,7 +803,9 @@ class MainActivity : ComponentActivity() {
         LaunchedEffect(Unit) {
             while (true) withFrameNanos { tick(density) }
         }
-        Column(Modifier.background(Black).safeDrawingPadding()) {
+        BackHandler(home) { home = false }
+        if (home) Home() else Column(Modifier.background(Black).safeDrawingPadding()) {
+            Text("$name.po  |  $status", color = Muted, fontSize = 11.sp, modifier = Modifier.padding(horizontal = 10.dp))
             Column(Modifier.weight(1f).onSizeChanged { area = it.height }) {
                 Arranger(Modifier.weight(if (editing == null) 1f else 1.001f - split))
                 if (editing != null) {
@@ -648,7 +813,6 @@ class MainActivity : ComponentActivity() {
                     Editor(Modifier.weight(split))
                 }
             }
-            Text(status, color = Muted, fontSize = 10.sp, modifier = Modifier.padding(horizontal = 10.dp))
             BottomBar()
         }
     }
@@ -721,7 +885,7 @@ class MainActivity : ComponentActivity() {
                     clips.forEach { c ->
                         val at = Offset(x(c.start.toFloat()), top + c.track * lane - ay + 3)
                         val dim = Size(c.len * sw - 2, lane - 8)
-                        drawRoundRect(Cerulean.copy(alpha = if (c.track in silent) 0.15f else 0.45f),
+                        drawRoundRect(TrackColors[c.track % 4].copy(alpha = if (c.track in silent) 0.15f else 0.45f),
                             at, dim, CornerRadius(8f))
                         if (c.id == chosen) drawRoundRect(Ice, at, dim, CornerRadius(8f), style = Stroke(4f))
                         c.notes.forEach { n ->
@@ -736,12 +900,22 @@ class MainActivity : ComponentActivity() {
                     for (t in 0 until tracks) {
                         val y = top + t * lane - ay
                         drawRect(Panel, Offset(0f, y), Size(left, lane - 2))
-                        drawRect(Cerulean, Offset(0f, y), Size(4.dp.toPx(), lane - 2))
-                        drawText(measurer.measure("Violin ${t + 1}" + if (t in silent) "\nMuted" else "",
-                            TextStyle(color = Color.White, fontSize = 12.sp)),
-                            topLeft = Offset(12.dp.toPx(), y + 8.dp.toPx()))
+                        drawRect(TrackColors[t % 4], Offset(0f, y), Size(6.dp.toPx(), lane - 2))
+                        drawText(measurer.measure("Violin ${t + 1}", TextStyle(color = Color.White, fontSize = 13.sp)),
+                            topLeft = Offset(14.dp.toPx(), y + 22.dp.toPx()))
+                        val box = Offset(left - 48.dp.toPx(), y + 12.dp.toPx())
+                        drawRoundRect(if (t in silent) Danger else Raised, box, Size(40.dp.toPx(), 40.dp.toPx()), CornerRadius(8f))
+                        drawText(measurer.measure("M", TextStyle(color = Color.White, fontSize = 14.sp)),
+                            topLeft = Offset(box.x + 14.dp.toPx(), box.y + 11.dp.toPx()))
                     }
+                    val y = top + tracks * lane - ay
+                    drawText(measurer.measure("+ Add track", TextStyle(color = Ice, fontSize = 13.sp)),
+                        topLeft = Offset(14.dp.toPx(), y + 20.dp.toPx()))
                 }
+                if (clips.isEmpty()) drawText(
+                    measurer.measure("Tap a lane to add a clip. Double-tap the clip to write notes.",
+                        TextStyle(color = Muted, fontSize = 13.sp)),
+                    topLeft = Offset(left + 16.dp.toPx(), top + 22.dp.toPx()))
                 clipRect(left = left) {
                     val line = x(playhead)
                     drawLine(Color.White, Offset(line, 0f), Offset(line, size.height), 3f)
@@ -753,10 +927,10 @@ class MainActivity : ComponentActivity() {
     }
 
     @Composable
-    private fun Chip(label: String, active: Boolean = false, enabled: Boolean = true, onClick: () -> Unit) {
+    private fun Chip(label: String, active: Boolean = false, enabled: Boolean = true, tint: Color = Raised, onClick: () -> Unit) {
         Box(
-            Modifier.height(36.dp).widthIn(min = 36.dp).clip(RoundedCornerShape(6.dp))
-                .background(if (active) Cerulean else Raised)
+            Modifier.height(48.dp).widthIn(min = 48.dp).clip(RoundedCornerShape(6.dp))
+                .background(if (active) Cerulean else tint)
                 .clickable(enabled = enabled, onClick = onClick).padding(horizontal = 10.dp),
             Alignment.Center
         ) { Text(label, color = if (active) Black else if (enabled) Color.White else Muted, fontSize = 12.sp) }
@@ -766,7 +940,7 @@ class MainActivity : ComponentActivity() {
     private fun Transport(isPlay: Boolean) {
         val lit = isPlay && playing
         Box(
-            Modifier.size(48.dp, 36.dp).clip(RoundedCornerShape(6.dp))
+            Modifier.size(56.dp, 48.dp).clip(RoundedCornerShape(6.dp))
                 .background(if (lit) Cerulean else Raised)
                 .clickable(enabled = !isPlay || clips.any { it.notes.isNotEmpty() }) { if (isPlay) play() else stop() },
             Alignment.Center
@@ -790,25 +964,72 @@ class MainActivity : ComponentActivity() {
     private fun BottomBar() {
         Row(Modifier.fillMaxWidth().background(Panel).padding(horizontal = 8.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically) {
-            Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()),
-                Arrangement.spacedBy(6.dp), Alignment.CenterVertically) {
-                Text(position(playhead.toInt().coerceAtLeast(0)), color = Ice, fontSize = 18.sp,
-                    modifier = Modifier.background(Black, RoundedCornerShape(6.dp)).padding(horizontal = 10.dp, vertical = 4.dp))
-                Chip("−") { edit { bpm = (bpm - 5).coerceAtLeast(40) } }
-                Text("$bpm BPM", fontSize = 13.sp)
-                Chip("+") { edit { bpm = (bpm + 5).coerceAtMost(240) } }
+            Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), Arrangement.spacedBy(8.dp)) {
+                Chip("☰ Files") { halt(); stamp++; home = true }
+                Chip("↶ Undo", enabled = undo.isNotEmpty()) { history(undo, redo) }
+                Chip("↷ Redo", enabled = redo.isNotEmpty()) { history(redo, undo) }
             }
-            Row(Modifier.padding(horizontal = 8.dp), Arrangement.spacedBy(6.dp)) {
+            Row(Modifier.padding(horizontal = 8.dp), Arrangement.spacedBy(8.dp)) {
                 Transport(false)
                 Transport(true)
             }
             Box(Modifier.weight(1f), Alignment.CenterEnd) {
                 Row(Modifier.horizontalScroll(rememberScrollState()),
-                    Arrangement.spacedBy(6.dp), Alignment.CenterVertically) {
-                    Chip("Undo", enabled = undo.isNotEmpty()) { history(undo, redo) }
-                    Chip("Redo", enabled = redo.isNotEmpty()) { history(redo, undo) }
-                    Chip("+ Track") { tracks++; save() }
-                    Chip("Export", enabled = clips.any { it.notes.isNotEmpty() }) { exporter.launch("WSPO.wav") }
+                    Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
+                    Text(position(playhead.toInt().coerceAtLeast(0)), color = Ice, fontSize = 16.sp)
+                    Chip("−") { edit { bpm = (bpm - 5).coerceAtLeast(40) } }
+                    Text("$bpm BPM", fontSize = 13.sp)
+                    Chip("+") { edit { bpm = (bpm + 5).coerceAtMost(240) } }
+                    Chip("Export WAV", enabled = clips.any { it.notes.isNotEmpty() }) { exportWav() }
+                }
+            }
+        }
+    }
+
+    @Composable
+    private fun Home() {
+        var tab by remember { mutableStateOf("Projects") }
+        var field by remember { mutableStateOf(name) }
+        var doomed by remember { mutableStateOf<File?>(null) }
+        val files = remember(tab, stamp, name) {
+            dir(tab).listFiles()?.filter { !it.name.endsWith(".tmp") }?.sortedByDescending { it.lastModified() }
+                ?: emptyList()
+        }
+        Row(Modifier.fillMaxSize().background(Black).safeDrawingPadding().padding(12.dp),
+            Arrangement.spacedBy(16.dp)) {
+            Column(Modifier.width(210.dp).verticalScroll(rememberScrollState()), Arrangement.spacedBy(8.dp)) {
+                Chip("‹ Back to song") { home = false }
+                Chip("New project") { reset(unique("Untitled")); save() }
+                Chip("Import .mid or .po") { importer.launch(arrayOf("*/*")) }
+                Text("Project name", color = Muted, fontSize = 12.sp)
+                BasicTextField(field, { field = it },
+                    Modifier.fillMaxWidth().background(Raised, RoundedCornerShape(6.dp)).padding(14.dp),
+                    singleLine = true, textStyle = TextStyle(color = Color.White, fontSize = 14.sp),
+                    cursorBrush = SolidColor(Cerulean))
+                Chip("Save as") { saveAs(field); field = name }
+                Text(status, color = Muted, fontSize = 11.sp)
+            }
+            Column(Modifier.weight(1f), Arrangement.spacedBy(8.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf("Projects", "MIDI", "Exports").forEach { Chip(it, tab == it) { tab = it; doomed = null } }
+                }
+                Column(Modifier.verticalScroll(rememberScrollState()), Arrangement.spacedBy(8.dp)) {
+                    if (files.isEmpty()) Text("Nothing here yet.", color = Muted)
+                    files.forEach { f ->
+                        Row(Modifier.fillMaxWidth().background(Panel, RoundedCornerShape(8.dp)).padding(horizontal = 12.dp),
+                            Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f).clickable {
+                                if (tab == "Projects") openProject(f) else if (tab == "MIDI") openMidi(f)
+                            }.padding(vertical = 10.dp)) {
+                                Text(f.name, fontSize = 14.sp)
+                                Text("${f.length() / 1024 + 1} KB", color = Muted, fontSize = 11.sp)
+                            }
+                            Chip("Copy out") { outgoing = f; copier.launch(f.name) }
+                            if (f.name != "$name.po") Chip(if (doomed == f) "Confirm delete" else "Delete", tint = Danger) {
+                                if (doomed == f) { f.delete(); doomed = null; stamp++ } else doomed = f
+                            }
+                        }
+                    }
                 }
             }
         }

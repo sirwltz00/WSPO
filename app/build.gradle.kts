@@ -11,9 +11,15 @@ android {
         applicationId = "com.waltzeria.wspo"
         minSdk = 26
         targetSdk = 34
-        versionCode = 5
-        versionName = "0.5"
+        versionCode = 6
+        versionName = "0.6"
         ndk { abiFilters += "arm64-v8a" }
+    }
+    signingConfigs {
+        getByName("debug") {
+            val shared = rootProject.file("debug.keystore")
+            if (shared.exists()) storeFile = shared
+        }
     }
     externalNativeBuild { cmake { path = file("src/main/cpp/CMakeLists.txt"); version = "3.22.1" } }
     buildFeatures { compose = true }
