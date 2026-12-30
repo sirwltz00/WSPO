@@ -14,6 +14,9 @@ Local build: JDK 17 and Android SDK, then `./gradlew :app:assembleDebug`.
 - Tap empty grid: add a note. Tap a note: select it. Drag it: move. Drag its right end: resize (new notes copy that length).
 - Hold a note: delete. Hold empty grid and drag: box select. Hold empty grid and lift: paste.
 - Selection bar: copy, delete, quantize, transpose. Drag in the velocity lane to set velocities. Undo/redo, snap and tempo are in the top bar.
+- Pinch horizontally or vertically to zoom; drag empty grid to pan. The song grows as notes are added.
+- Play pauses and resumes at the player line; Stop returns to the start. Tap or drag the ruler to move the line.
+- Transport and tools are at the bottom.
 
 ## Model
 Two delay lines, a lossy bridge filter, a friction curve for stick-slip and three body resonances. Each note is an independent voice. Fixed bow position and vibrato; tested G3 to E6. It sounds like a synthetic bowed string, not a commercial violin model.
