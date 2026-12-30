@@ -11,10 +11,10 @@ Offline Android violin piano roll. Sound is a bowed-string waveguide (`app/src/m
 Local build: JDK 17 and Android SDK, then `./gradlew :app:assembleDebug`.
 
 ## Use
-Tap an empty cell to add a note, tap a note to delete it. `Length` sets new note length. The project autosaves in the app's private preferences (JSON, `schema: 1`). `Export` writes a 48 kHz 16-bit stereo WAV. Play renders the song first, then plays it.
+Landscape only. Top bar: transport, position, tempo, new-note length, clear, WAV export. Tap the grid to add a note, tap a note to select it, tap it again to delete. Change length and velocity in the left inspector, or tap the velocity lane. The song autosaves inside the app.
 
 ## Model
 Two delay lines, a lossy bridge filter, a friction curve for stick-slip and three body resonances. Each note is an independent voice. Fixed bow position and vibrato; tested G3 to E6. It sounds like a synthetic bowed string, not a commercial violin model.
 
 ## Not yet implemented
-Oboe real-time engine, instrument controls, move/resize/select, velocity editing, undo, zoom, multiple or named projects, project files, 24-bit/float and 44.1 kHz export, export progress and cancel, audio focus, mixer, diagnostics, sample project, Kotlin tests.
+Oboe real-time engine, instrument controls, dragging notes, undo, zoom, multiple or named projects, project files, 24-bit/float and 44.1 kHz export, export progress and cancel, audio focus, mixer, diagnostics, sample project, Kotlin tests.

@@ -1,4 +1,4 @@
-# Build status
-Run and passed: `g++ -std=c++17 -O2 app/src/test/cpp/test.cpp -o /tmp/t && /tmp/t` (finite and bounded output; pitch at G3, D4, A4, E5, C6, E6; WAV header and length).
-
-**Not run:** Gradle build, NDK/JNI compile, GitHub workflow, any device test. No APK was built here (no Android SDK). Kotlin code is uncompiled.
+# Build status (0.2, UI update)
+0.1 was reported by the owner as building and running.
+Rerun here and passed: `g++ -std=c++17 -O2 app/src/test/cpp/test.cpp -o /tmp/t && /tmp/t` (violin unchanged).
+**Not compiled or device-tested:** the new 0.2 Kotlin UI and manifest (no Android SDK here).
