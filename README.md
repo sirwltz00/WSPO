@@ -18,6 +18,9 @@ Local build: JDK 17 and Android SDK, then `./gradlew :app:assembleDebug`.
 - Play pauses and resumes at the player line; Stop returns to the start. Tap or drag the ruler to move the line.
 - Transport and tools are at the bottom.
 
+## Project window
+Tap an empty lane to add a clip. Tap a clip for Edit, Cut at line, Duplicate, Delete. Drag to move, drag its right end to resize, hold to delete. Double-tap a clip or track name to open the piano roll; drag its handle down to close. Hold a track name to mute. Audio clips are not implemented.
+
 ## Model
 Two delay lines, a lossy bridge filter, a friction curve for stick-slip and three body resonances. Each note is an independent voice. Fixed bow position and vibrato; tested G3 to E6. It sounds like a synthetic bowed string, not a commercial violin model.
 
