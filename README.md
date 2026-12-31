@@ -30,8 +30,8 @@ Projects are `.po` files (JSON) in `Android/data/com.waltzeria.wspo/files/Projec
 ## Model
 Bowed-string waveguide with rosin noise during slip, bow-speed and pitch drift, and dynamics-dependent brightness, feeding a modelled body (about 30 resonances including a bridge hill) and a small room. Overlapping plain notes, or touching Legato/Runs notes, share one bow. Leaps over a fourth cross to a second string unless Legato glide is 70 or more. No samples.
 
-## Not yet implemented
-Oboe real-time engine, instrument controls, zoom, multiple or named projects, project files, 24-bit/float and 44.1 kHz export, export progress and cancel, audio focus, mixer, diagnostics, sample project, Kotlin tests.
-
 ## Pitch lines, expression, reverb
 Each note shows its pitch line. Turn on Pitch, then Draw (freehand) or Points (tap adds, drag moves, hold deletes; smooth automatic curve handles). Reset restores the generated line. The Expression tab draws bow dynamics over time. Reverb (Room, Concert Hall, Cathedral) is always on and shared by all tracks. Audio is rendered before playback, so changes apply on the next Play.
+
+## Not yet implemented
+Real-time (Oboe) engine, trained AI models, instruments other than violin, manual Bezier handles, MIDI export.

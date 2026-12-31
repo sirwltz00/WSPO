@@ -46,13 +46,13 @@ const Style STYLE[15] = {
     {.09,.14,1,0,.7,.28,.75,.3,.6,.95}};
 
 constexpr double BODY_GAIN = 0.4;
-struct N { int midi, start, len, vel, art, pan, track; const float* bend = nullptr; int points = 0; };
+struct N { int midi, start, len, vel, art, pan, track; const float* bend = nullptr; int points = 0; int id = 0; };
 
 // Smart picks from length, velocity, tempo and whether neighbours connect.
 inline void resolve(std::vector<N>& v, int bpm) {
     const std::vector<N> src = v;
     for (auto& n : v) {
-        if (n.art < 0 || n.art > SMART) n.art = SUSTAIN;
+        if (n.art < 0 || n.art > SMART) n.art = SMART;   // unassigned notes are Smart
         if (n.art != SMART) continue;
         bool before = false, after = false;
         for (auto& o : src) if (o.track == n.track) {
@@ -161,7 +161,7 @@ inline void phrase(std::vector<float>& out, int sr, const std::vector<N>& p, int
         drift += 0.0006 * (noise() - drift);
 
         double goal = n.midi + (n.art == TRILL && std::fmod(since * 7.5, 1.0) > 0.5 ? 2 : 0);
-        double glide = n.art == TRILL || n.art == RUNS ? 0.004 : 0.004 + 0.09 * k[7] * k[7];
+        double glide = n.art == TRILL || n.art == RUNS ? 0.004 : 0.0025 + 0.12 * k[7] * k[7] * k[7];
         double a = 1 - std::exp(-1.0 / (sr * glide));
         mid += (goal - mid) * a; pitch += (mid - pitch) * a;
         double length = dur > 0 ? dur : 1;
@@ -175,20 +175,22 @@ inline void phrase(std::vector<float>& out, int sr, const std::vector<N>& p, int
         express += (x / 96.0 - express) * 0.002;
         double want = n.vel / 127.0 * (0.3 + 0.7 * k[0]) * express;
         level = level < 0 ? want : level + (want - level) * (1 - std::exp(-1.0 / (sr * 0.06)));
-        bool lifted = last && since > dur * s.hold;
+        bool lifted = last && since > (n.art == SPICCATO ? 0.075 : dur * s.hold);
         double env = std::min(1.0, age / STYLE[p[0].art].att);
         env = env * env * (3 - 2 * env);
         if (lifted) env *= std::max(0.0, 1 - (since - dur * s.hold) / s.rel);
-        if (n.art == TREMOLO) env *= 0.3 + 0.7 * std::fabs(std::sin(PI * 13 * since));
+        if (n.art == SPICCATO) env = since < 0.075 ? std::sin(PI * since / 0.075) : 0;   // one bounce
         double accent = 1 + s.accent * std::exp(-since / 0.045);
         double swell = dur > 0.6 ? 1 + 0.18 * std::sin(PI * std::min(1.0, since / dur)) : 1;
         double change = (since - 0.012) / 0.016;
         double dip = slurred ? 1 - 0.22 * std::exp(-change * change) : 1;   // finger change
         double speed = (0.03 + 0.17 * level) * env * accent * swell * dip * (1 + 3 * drift);
-        double slope = 1.5 * (1.5 - k[4]) / s.press * (1.15 - 0.3 * level);
+        if (n.art == TREMOLO) speed *= std::tanh(3 * std::sin(2 * PI * 6.5 * since + 0.4));   // real bow reversals
+        double slope = 1.5 * (1.5 - k[4]) / s.press * (1.15 - 0.3 * level)
+                       / (1 + 0.7 * s.accent * std::exp(-since / 0.03));   // bite of extra pressure
         double bite = slurred ? 1.5 * std::exp(-since / 0.01) : 5 * (0.5 + s.accent) * std::exp(-age / 0.035);
 
-        double pole = std::clamp(0.45 - 0.2 * k[6] - 0.2 * level, 0.12, 0.7);
+        double pole = std::clamp(0.52 - 0.2 * k[6] - 0.2 * level + (n.midi < 62 ? 0.07 : n.midi < 69 ? 0.03 : n.midi < 76 ? 0.0 : -0.03), 0.14, 0.7);
         double o = 2 * PI * f / sr;
         loop = sr / f - std::atan2(pole * std::sin(o), 1 - pole * std::cos(o)) / o;
         double hit = 0;
@@ -235,11 +237,44 @@ inline void body(std::vector<float>& m, int sr) {
             double x = m[i];
             high = h * (high + x - before); before = x;
             warm += presence * (x - warm);
-            double y = 0.55 * high + 1.8 * (x - warm);
+            double y = 0.55 * high + 1.1 * (x - warm);
             for (auto& mode : modes) y += mode.run(x);
             m[i] = float(BODY_GAIN * y);
         }
     }
+}
+
+// Sorts, resolves Smart and chains slurred notes.
+inline std::vector<std::vector<N>> group(std::vector<N>& notes, int bpm) {
+    std::stable_sort(notes.begin(), notes.end(), [](const N& a, const N& b) { return a.start < b.start; });
+    resolve(notes, bpm);
+    std::vector<std::vector<N>> phrases;
+    for (auto& n : notes) {
+        bool joined = false;
+        bool slur = n.art == LEGATO || n.art == RUNS, overlapSlur = n.art == SUSTAIN || n.art == VIBRATO;
+        if (slur || overlapSlur) for (auto& p : phrases) {
+            N& l = p.back();
+            if (l.track == n.track && l.start < n.start && l.start + l.len >= n.start + (slur ? 0 : 1)
+                && l.art != PIZZICATO && l.art != COLLEGNO) {
+                l.len = n.start - l.start; p.push_back(n); joined = true; break;
+            }
+        }
+        if (!joined) phrases.push_back({n});
+    }
+    return phrases;
+}
+// For each note, the index of the note it is slurred from, or -1.
+inline std::vector<int> slurs(const int* d, int count, int bpm) {
+    std::vector<N> notes;
+    for (int i = 0; i + 6 < count; i += 7) {
+        notes.push_back({d[i], d[i+1], d[i+2], d[i+3], d[i+4], d[i+5], d[i+6]});
+        notes.back().id = i / 7;
+    }
+    size_t n = notes.size();
+    std::vector<int> out(2 * n, -1);   // slur sources, then resolved articulations
+    for (auto& p : group(notes, bpm)) for (size_t i = 1; i < p.size(); ++i) out[p[i].id] = p[i - 1].id;
+    for (auto& m : notes) out[n + m.id] = m.art;
+    return out;
 }
 
 // data: {midi, startStep, lengthSteps, velocity, articulation, pan, track}*
@@ -252,23 +287,9 @@ inline std::vector<uint8_t> renderWav(const int* d, int count, int bpm, int sr, 
         notes.push_back({d[i], d[i+1], d[i+2], d[i+3], d[i+4], d[i+5], d[i+6]});
         if (bends) { int c = int(*bends++); notes.back().bend = bends; notes.back().points = c; bends += 2 * c; }
     }
-    std::stable_sort(notes.begin(), notes.end(), [](const N& a, const N& b) { return a.start < b.start; });
-    resolve(notes, bpm);
-    std::vector<std::vector<N>> phrases;
+    std::vector<std::vector<N>> phrases = group(notes, bpm);
     int end = 0;
-    for (auto& n : notes) {
-        end = std::max(end, n.start + n.len);
-        bool joined = false;
-        bool slur = n.art == LEGATO || n.art == RUNS, overlapSlur = n.art == SUSTAIN || n.art == VIBRATO;
-        if (slur || overlapSlur) for (auto& p : phrases) {
-            N& l = p.back();
-            if (l.track == n.track && l.start < n.start && l.start + l.len >= n.start + (slur ? 0 : 1)
-                && l.art != PIZZICATO && l.art != COLLEGNO) {
-                l.len = n.start - l.start; p.push_back(n); joined = true; break;
-            }
-        }
-        if (!joined) phrases.push_back({n});
-    }
+    for (auto& n : notes) end = std::max(end, n.start + n.len);
     int space = int(k[9]);
     size_t frames = size_t((long long)end * sr * 15 / bpm) + size_t(sr * (acoustics::space(space).rt60 * 0.8 + 0.7));
     std::vector<float> mix(frames * 2, 0.f);

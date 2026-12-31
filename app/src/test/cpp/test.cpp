@@ -26,7 +26,7 @@ int main() {
         return a;
     };
     auto rms = [](const std::vector<float>& a) { double e = 0; for (float x : a) e += x * x; return std::sqrt(e / a.size()); };
-    for (int m : {55, 62, 69, 76, 84, 88}) {
+    for (int m : {55, 62, 69, 76, 84, 88, 96, 100}) {
         auto a = render({m, 0, 8, 90, 0, 64, 0}, 0);
         double f = wspo::midiHz(m), sub = mag(a, .5 * f) + mag(a, 1.5 * f) + mag(a, 2.5 * f);
         double ratio = sub / (mag(a, f) + mag(a, 2 * f) + mag(a, 3 * f));
@@ -42,5 +42,7 @@ int main() {
     std::vector<int> chord; for (int m : {55, 62, 69, 76, 79, 83}) for (int x : {m, 0, 8, 127, 6, 64, 0}) chord.push_back(x);
     for (float x : render(chord, 0)) assert(std::fabs(x) < .999);
     assert(rms(render({69, 0, 4, 90, 0, 0, 0}, 0)) > rms(render({69, 0, 4, 90, 0, 0, 0}, 1)) * 1.3);
+    const int two[] = {69,0,4,90,1,64,0, 71,4,4,90,1,64,0};
+    assert(wspo::slurs(two, 14, 120)[1] == 0);
     puts("PASS");
 }

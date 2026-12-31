@@ -18,8 +18,17 @@ Java_com_waltzeria_wspo_MainActivity_renderWav(JNIEnv* env, jobject, jintArray n
 extern "C" JNIEXPORT jfloatArray JNICALL
 Java_com_waltzeria_wspo_MainActivity_autoBend(JNIEnv* env, jobject, jint midi, jint start, jint len, jint art,
                                               jint bpm, jfloat depth, jfloat rate) {
-    auto p = wspo::autoBend(midi, start, len, art < 0 ? 0 : art, bpm, depth, rate);
+    auto p = wspo::autoBend(midi, start, len, art < 0 ? wspo::SMART : art, bpm, depth, rate);
     jfloatArray out = env->NewFloatArray(jsize(p.size()));
     if (out) env->SetFloatArrayRegion(out, 0, jsize(p.size()), p.data());
+    return out;
+}
+extern "C" JNIEXPORT jintArray JNICALL
+Java_com_waltzeria_wspo_MainActivity_slurs(JNIEnv* env, jobject, jintArray notes, jint bpm) {
+    std::vector<jint> n(env->GetArrayLength(notes));
+    env->GetIntArrayRegion(notes, 0, jsize(n.size()), n.data());
+    auto from = wspo::slurs(n.data(), int(n.size()), bpm);
+    jintArray out = env->NewIntArray(jsize(from.size()));
+    if (out) env->SetIntArrayRegion(out, 0, jsize(from.size()), from.data());
     return out;
 }
