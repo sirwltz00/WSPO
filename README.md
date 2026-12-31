@@ -24,6 +24,9 @@ Tap an empty lane to add a clip. Tap a clip for Edit, Cut at line, Duplicate, De
 ## Files
 Projects are `.po` files (JSON) in `Android/data/com.waltzeria.wspo/files/Projects`, autosaved after each edit. `MIDI` and `Exports` sit beside it. Uninstalling the app deletes these folders; use **Copy out** for backups. MIDI import snaps to 1/16, skips drums, moves out-of-range notes by octaves and reads the first tempo only.
 
+## Violin
+16 articulations, chosen per note in the Articulation tab or the Violin rack (one per note; unassigned plays as Sustain). Smart picks from length, velocity, tempo and neighbours. Legato and Runs slur onto a touching earlier note on the same track. The Keys button shows a playable keyboard. Sound settings are saved with the project and apply from the next Play or key press.
+
 ## Model
 Two delay lines, a lossy bridge filter, a friction curve for stick-slip and three body resonances. Each note is an independent voice. Fixed bow position and vibrato; tested G3 to E6. It sounds like a synthetic bowed string, not a commercial violin model.
 

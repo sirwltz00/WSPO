@@ -23,6 +23,9 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.PointerInputScope
 import androidx.compose.ui.geometry.Rect
 import kotlin.math.*
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import java.io.File
 import android.net.Uri
 import android.provider.OpenableColumns
@@ -52,10 +55,16 @@ import org.json.JSONArray
 import org.json.JSONObject
 import kotlin.concurrent.thread
 
-data class Note(val midi: Int, val start: Int, val len: Int, val vel: Int = 90)
+data class Note(val midi: Int, val start: Int, val len: Int, val vel: Int = 90, val art: Int = -1, val pan: Int = 64)
 
 data class Clip(val id: Int, val track: Int, val start: Int, val len: Int, val notes: List<Note>)
 
+private val ARTS = listOf("Sustain", "Legato", "Vibrato", "Staccato", "Spiccato", "Détaché", "Marcato", "Pizzicato",
+    "Con sordino", "Tremolo", "Trills", "Runs", "Col legno", "Sul ponticello", "Sul tasto", "Smart")
+private val KNOBS = listOf("Dynamics", "Expression", "Vibrato depth", "Vibrato speed", "Bow pressure",
+    "Bow position", "Brightness", "Legato glide", "Room")
+private val DEFAULTS = listOf(.7f, 1f, .4f, .5f, .5f, .5f, .6f, .4f, .25f)
+private val KEY = 44.dp
 private val Danger = Color(0xFF8E2530)
 private val TrackColors = listOf(Color(0xFF009FD9), Color(0xFF00A7A0), Color(0xFF4C7DF0), Color(0xFF7A6FE0))
 private val HEAD = 120.dp
@@ -85,7 +94,7 @@ private fun isBlack(m: Int) = m % 12 in listOf(1, 3, 6, 8, 10)
 private fun position(s: Int) = "${s / 16 + 1}.${s / 4 % 4 + 1}.${s % 4 + 1}"
 
 class MainActivity : ComponentActivity() {
-    private external fun renderWav(notes: IntArray, bpm: Int, sr: Int): ByteArray
+    private external fun renderWav(notes: IntArray, bpm: Int, sr: Int, knobs: FloatArray): ByteArray
 
     private val notes = mutableStateListOf<Note>()
     private var bpm by mutableIntStateOf(120)
@@ -102,7 +111,12 @@ class MainActivity : ComponentActivity() {
     private var frames = 0
     private var selected by mutableStateOf(setOf<Note>())
     private var snap by mutableIntStateOf(1)
-    private var showVelocity by mutableStateOf(false)
+    private var lane by mutableIntStateOf(0) // 1 velocity, 2 pan, 3 articulation
+    private val valueLane: Boolean get() = lane == 1 || lane == 2
+    private var brush by mutableIntStateOf(-1)
+    private var showRack by mutableStateOf(false)
+    private var showKeys by mutableStateOf(false)
+    private val knobs = mutableStateListOf<Float>().apply { addAll(DEFAULTS) }
     private var box by mutableStateOf<Rect?>(null)
     private var clipboard = listOf<Note>()
     private val undo = mutableStateListOf<List<Clip>>()
@@ -153,6 +167,7 @@ class MainActivity : ComponentActivity() {
         editing = null; chosen = null; selected = setOf()
         notes.clear(); clips.clear(); undo.clear(); redo.clear()
         silent = setOf(); tracks = 1; bpm = 120
+        DEFAULTS.forEachIndexed { i, d -> knobs[i] = d }
         playhead = 0f; ax = 0f; ay = 0f
         home = false
     }
@@ -304,11 +319,16 @@ class MainActivity : ComponentActivity() {
     override fun onStop() { preview?.release(); preview = null; halt(); save(); super.onStop() }
 
     private fun render(done: (ByteArray) -> Unit) {
-        val data = song().flatMap { listOf(it.midi, it.start, it.len, it.vel) }.toIntArray()
+        val data = clips.filter { it.track !in silent }.flatMap { c ->
+            c.notes.filter { it.start < c.len }.flatMap {
+                listOf(it.midi, c.start + it.start, min(it.len, c.len - it.start), it.vel, it.art, it.pan, c.track)
+            }
+        }.toIntArray()
+        val sound = knobs.toFloatArray()
         val tempo = bpm
         status = "Rendering…"
         thread {
-            val result = runCatching { renderWav(data, tempo, SR) }
+            val result = runCatching { renderWav(data, tempo, SR, sound) }
             runOnUiThread { result.fold(done) { playing = false; status = "Render failed: ${it.message}" } }
         }
     }
@@ -359,12 +379,12 @@ class MainActivity : ComponentActivity() {
         val list = JSONArray()
         clips.forEach { c ->
             val n = JSONArray()
-            c.notes.forEach { n.put(JSONArray().put(it.midi).put(it.start).put(it.len).put(it.vel)) }
+            c.notes.forEach { n.put(JSONArray().put(it.midi).put(it.start).put(it.len).put(it.vel).put(it.art).put(it.pan)) }
             list.put(JSONObject().put("id", c.id).put("track", c.track).put("start", c.start)
                 .put("len", c.len).put("notes", n))
         }
         val json = JSONObject().put("schema", 2).put("tempo", bpm).put("tracks", tracks)
-            .put("muted", JSONArray(silent.toList())).put("clips", list)
+            .put("muted", JSONArray(silent.toList())).put("violin", JSONArray(knobs.map { it.toDouble() })).put("clips", list)
         runCatching {
             val tmp = File(dir("Projects"), "$name.tmp")
             tmp.writeText(json.toString())
@@ -378,6 +398,8 @@ class MainActivity : ComponentActivity() {
         val json = JSONObject(if (file.exists()) file.readText() else "{}")
         bpm = json.optInt("tempo", 120).coerceIn(40, 240)
         tracks = json.optInt("tracks", 1).coerceAtLeast(1)
+        val sound = json.optJSONArray("violin")
+        DEFAULTS.forEachIndexed { i, d -> knobs[i] = (sound?.optDouble(i, d.toDouble()) ?: d.toDouble()).toFloat() }
         val m = json.optJSONArray("muted") ?: JSONArray()
         silent = (0 until m.length()).map { m.getInt(it) }.toSet()
         clips.clear()
@@ -388,7 +410,7 @@ class MainActivity : ComponentActivity() {
                 val n = o.getJSONArray("notes")
                 val list = (0 until n.length()).map { k ->
                     val a = n.getJSONArray(k)
-                    Note(a.getInt(0), a.getInt(1), a.getInt(2), a.getInt(3))
+                    Note(a.getInt(0), a.getInt(1), a.getInt(2), a.getInt(3), a.optInt(4, -1), a.optInt(5, 64))
                 }
                 clips.add(Clip(o.getInt("id"), o.getInt("track"), o.getInt("start"), o.getInt("len"), list))
             }
@@ -468,7 +490,7 @@ class MainActivity : ComponentActivity() {
     private fun audition(midi: Int) {
         if (track != null) return
         thread {
-            val wav = renderWav(intArrayOf(midi, 0, 2, 90), 120, SR)
+            val wav = renderWav(intArrayOf(midi, 0, 4, 90, brush, 64, 0), 120, SR, knobs.toFloatArray())
             runOnUiThread { runCatching { preview?.release(); preview = startTrack(wav, 44) } }
         }
     }
@@ -518,7 +540,7 @@ class MainActivity : ComponentActivity() {
     private val bars: Int get() = max(4, (notes.maxOfOrNull { it.start + it.len } ?: 0) / 16 + 3)
 
     private fun AwaitPointerEventScope.clampPan() {
-        val velocity = if (showVelocity) VEL.toPx() else 0f
+        val velocity = if (valueLane) VEL.toPx() else 0f
         panX = panX.coerceIn(0f, max(0f, bars * 16 * cw() - size.width + KEYS.toPx()))
         panY = panY.coerceIn(0f, max(0f, ROWS * rh() - size.height + RULER.toPx() + velocity))
     }
@@ -567,7 +589,7 @@ class MainActivity : ComponentActivity() {
         val top = RULER.toPx()
         val cw = cw()
         val rh = rh()
-        val velocity = if (showVelocity) VEL.toPx() else 0f
+        val velocity = if (valueLane) VEL.toPx() else 0f
         val bottom = size.height - velocity
         fun stepAt(x: Float) = (x - keys + panX) / cw
         val midi = HIGH - ((pos.y - top + panY) / rh).toInt().coerceIn(0, ROWS - 1)
@@ -589,7 +611,7 @@ class MainActivity : ComponentActivity() {
                 for (i in notes.indices) {
                     val n = notes[i]
                     if (n.start == at && (!only || n in selected)) {
-                        val updated = n.copy(vel = v)
+                        val updated = if (lane == 2) n.copy(pan = v) else n.copy(vel = v)
                         if (n in selected) selected = selected - n + updated
                         notes[i] = updated
                     }
@@ -644,7 +666,7 @@ class MainActivity : ComponentActivity() {
                 if (selected.isNotEmpty()) selected = setOf()
                 else {
                     snapshot()
-                    put(listOf(Note(midi, step / snap * snap, length)), notes.toList())
+                    put(listOf(Note(midi, step / snap * snap, length, art = brush)), notes.toList())
                     selected = setOf()
                     save()
                     audition(midi)
@@ -806,13 +828,18 @@ class MainActivity : ComponentActivity() {
         BackHandler(home) { home = false }
         if (home) Home() else Column(Modifier.background(Black).safeDrawingPadding()) {
             Text("$name.po  |  $status", color = Muted, fontSize = 11.sp, modifier = Modifier.padding(horizontal = 10.dp))
-            Column(Modifier.weight(1f).onSizeChanged { area = it.height }) {
+            Row(Modifier.weight(1f)) {
+            Column(Modifier.weight(1f).fillMaxHeight().onSizeChanged { area = it.height }) {
                 Arranger(Modifier.weight(if (editing == null) 1f else 1.001f - split))
                 if (editing != null) {
                     RollHandle(area)
-                    Editor(Modifier.weight(split))
+                    Editor(Modifier.weight(if (lane == 3) split * 0.4f else split))
+                    if (lane == 3) ArticulationPanel(Modifier.weight(split * 0.6f))
                 }
             }
+            if (showRack) Rack()
+            }
+            if (showKeys) Keyboard()
             BottomBar()
         }
     }
@@ -830,7 +857,12 @@ class MainActivity : ComponentActivity() {
             Chip("Snap " + mapOf(1 to "1/16", 2 to "1/8", 4 to "1/4", 16 to "bar")[snap]) {
                 snap = when (snap) { 1 -> 2; 2 -> 4; 4 -> 16; else -> 1 }
             }
-            Chip("Velocity", showVelocity) { showVelocity = !showVelocity }
+            listOf("Velocity", "Pan", "Articulation").forEachIndexed { i, t ->
+                Chip(t, lane == i + 1) {
+                    lane = if (lane == i + 1) 0 else i + 1
+                    if (lane == 3 && split < 0.85f) split = 0.85f
+                }
+            }
             Box(Modifier.weight(1f), Alignment.Center) {
                 Box(Modifier.size(64.dp, 5.dp).background(Muted, RoundedCornerShape(3.dp)))
             }
@@ -966,6 +998,8 @@ class MainActivity : ComponentActivity() {
             verticalAlignment = Alignment.CenterVertically) {
             Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), Arrangement.spacedBy(8.dp)) {
                 Chip("☰ Files") { halt(); stamp++; home = true }
+                Chip("Violin", showRack) { showRack = !showRack }
+                Chip("Keys", showKeys) { showKeys = !showKeys }
                 Chip("↶ Undo", enabled = undo.isNotEmpty()) { history(undo, redo) }
                 Chip("↷ Redo", enabled = redo.isNotEmpty()) { history(redo, undo) }
             }
@@ -1068,7 +1102,7 @@ class MainActivity : ComponentActivity() {
                 val top = RULER.toPx()
                 val cw = cw()
                 val rh = rh()
-                val velocity = if (showVelocity) VEL.toPx() else 0f
+                val velocity = if (valueLane) VEL.toPx() else 0f
                 val bottom = size.height - velocity
                 val first = (panX / cw).toInt()
                 val last = first + (size.width / cw).toInt() + 1
@@ -1103,10 +1137,11 @@ class MainActivity : ComponentActivity() {
                 drawRect(Raised, Offset.Zero, Size(size.width, top))
                 drawRect(Panel, Offset(0f, bottom), Size(size.width, velocity))
                 clipRect(left = keys) {
-                    if (showVelocity) notes.sortedBy { it in selected }.forEach {
-                        val h = velocity * it.vel / 127f
+                    if (valueLane) notes.sortedBy { it in selected }.forEach {
+                        val from = if (lane == 2) size.height - velocity / 2 else size.height
+                        val to = size.height - velocity * (if (lane == 2) it.pan else it.vel) / 127f
                         drawRect(if (it in selected) Ice else Cerulean,
-                            Offset(x(it.start.toFloat()) + 2, size.height - h), Size(6.dp.toPx(), h))
+                            Offset(x(it.start.toFloat()) + 2, min(from, to)), Size(6.dp.toPx(), max(3f, abs(from - to))))
                     }
                     for (b in first / 16..last / 16) drawText(
                         measurer.measure("${b + 1}", TextStyle(color = Ice, fontSize = 11.sp)),
@@ -1121,7 +1156,145 @@ class MainActivity : ComponentActivity() {
                 }
             }
             if (selected.isNotEmpty() && box == null) SelectionBar(
-                Modifier.align(Alignment.BottomCenter).padding(bottom = if (showVelocity) VEL else 0.dp))
+                Modifier.align(Alignment.BottomCenter).padding(bottom = if (valueLane) VEL else 0.dp))
+        }
+    }
+
+    private class Voice { var track: AudioTrack? = null; var released = false }
+
+    private fun press(midi: Int): Voice {
+        val voice = Voice()
+        val art = brush
+        val sound = knobs.toFloatArray()
+        thread {
+            val wav = renderWav(intArrayOf(midi, 0, 24, 96, art, 64, 0), 120, SR, sound)
+            runOnUiThread {
+                runCatching { voice.track = startTrack(wav, 44) }
+                if (voice.released) release(voice)
+            }
+        }
+        return voice
+    }
+
+    private fun release(voice: Voice) {
+        voice.released = true
+        val t = voice.track ?: return
+        voice.track = null
+        thread {
+            runCatching {
+                Thread.sleep(150)
+                for (i in 8 downTo 0) { t.setVolume(i / 8f); Thread.sleep(12) }
+                t.pause(); t.flush(); t.release()
+            }
+        }
+    }
+
+    @Composable
+    private fun Keyboard() {
+        Box(Modifier.fillMaxWidth().height(84.dp).background(Black).horizontalScroll(rememberScrollState())) {
+            var whites = 0
+            val count = (LOW..HIGH).count { !isBlack(it) }
+            val places = (LOW..HIGH).map { m -> val at = whites; if (!isBlack(m)) whites++; m to at }
+            Box(Modifier.width(KEY * count).fillMaxHeight()) {
+            places.sortedBy { isBlack(it.first) }.forEach { (m, at) ->
+                key(m) {
+                    var down by remember { mutableStateOf(false) }
+                    val shape = if (isBlack(m)) Modifier.offset(x = KEY * at - 14.dp).size(28.dp, 50.dp)
+                        else Modifier.offset(x = KEY * at).size(KEY - 2.dp, 84.dp)
+                    Box(shape.background(if (down) Cerulean else if (isBlack(m)) Black else Color(0xFFD9DEE4))
+                        .border(1.dp, Line)
+                        .pointerInput(Unit) {
+                            detectTapGestures(onPress = {
+                                down = true
+                                val voice = press(m)
+                                tryAwaitRelease()
+                                release(voice)
+                                down = false
+                            })
+                        }, Alignment.BottomCenter) {
+                        if (m % 12 == 0) Text(name(m), color = Color.DarkGray, fontSize = 10.sp)
+                    }
+                }
+            }
+            }
+        }
+    }
+
+    private fun setArt(a: Int) {
+        brush = if (brush == a) -1 else a
+        if (selected.isNotEmpty()) transform { it.copy(art = brush) }
+    }
+
+    @Composable
+    private fun Knob(i: Int) {
+        Text("${KNOBS[i]}  ${(knobs[i] * 100).toInt()}", color = Muted, fontSize = 11.sp)
+        Box(Modifier.fillMaxWidth().height(28.dp)
+            .pointerInput(i) { detectTapGestures { knobs[i] = (it.x / size.width).coerceIn(0f, 1f); save() } }
+            .pointerInput(i) {
+                detectHorizontalDragGestures(onDragEnd = { save() }) { c, _ ->
+                    knobs[i] = (c.position.x / size.width).coerceIn(0f, 1f)
+                }
+            }.background(Raised, RoundedCornerShape(6.dp))) {
+            Box(Modifier.fillMaxHeight().fillMaxWidth(knobs[i]).background(Cerulean, RoundedCornerShape(6.dp)))
+        }
+    }
+
+    @Composable
+    private fun Rack() {
+        Column(Modifier.width(250.dp).fillMaxHeight().background(Panel).border(1.dp, Line)
+            .verticalScroll(rememberScrollState()).padding(10.dp), Arrangement.spacedBy(6.dp)) {
+            Text("Violin", color = Cerulean, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+            KNOBS.indices.take(3).forEach { Knob(it) }
+            Text(if (selected.isEmpty()) "Articulation for new notes and keys" else "Articulation for selected notes",
+                color = Muted, fontSize = 11.sp)
+            ARTS.indices.chunked(2).forEach { pair ->
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    pair.forEach { a -> Box(Modifier.weight(1f)) { Chip(ARTS[a], brush == a) { setArt(a) } } }
+                }
+            }
+            KNOBS.indices.drop(3).forEach { Knob(it) }
+        }
+    }
+
+    // One articulation per note: once one is chosen the others lock until it is cleared.
+    private fun assign(n: Note, a: Int) {
+        val i = notes.indexOf(n)
+        if (i < 0) return
+        snapshot()
+        val updated = n.copy(art = if (n.art == a) -1 else a)
+        notes[i] = updated
+        if (n in selected) selected = selected - n + updated
+        save()
+    }
+
+    @Composable
+    private fun ArticulationPanel(modifier: Modifier) {
+        val ordered = notes.sortedWith(compareBy<Note> { it.start }.thenByDescending { it.midi })
+        Row(modifier.fillMaxWidth().background(Panel).verticalScroll(rememberScrollState())) {
+            Column(Modifier.width(110.dp)) {
+                Box(Modifier.height(34.dp))
+                ARTS.forEach {
+                    Box(Modifier.height(34.dp).padding(start = 8.dp), Alignment.CenterStart) { Text(it, fontSize = 12.sp) }
+                }
+            }
+            LazyRow(Modifier.weight(1f)) {
+                items(ordered) { n ->
+                    Column(Modifier.width(48.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                        Box(Modifier.height(34.dp), Alignment.Center) {
+                            Text(name(n.midi) + "\n" + position(n.start), color = Ice, fontSize = 9.sp, lineHeight = 11.sp)
+                        }
+                        ARTS.indices.forEach { a ->
+                            val on = n.art == a
+                            val free = n.art < 0 || on
+                            Box(Modifier.size(48.dp, 34.dp).clickable(enabled = free) { assign(n, a) }, Alignment.Center) {
+                                Box(Modifier.size(20.dp).clip(CircleShape)
+                                    .background(if (on) Cerulean else Color.Transparent)
+                                    .border(2.dp, if (free) Cerulean else Line, CircleShape))
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 }

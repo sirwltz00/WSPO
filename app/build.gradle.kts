@@ -11,8 +11,8 @@ android {
         applicationId = "com.waltzeria.wspo"
         minSdk = 26
         targetSdk = 34
-        versionCode = 7
-        versionName = "0.6.1"
+        versionCode = 8
+        versionName = "0.7"
         ndk { abiFilters += "arm64-v8a" }
     }
     signingConfigs {
