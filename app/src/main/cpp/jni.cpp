@@ -1,14 +1,25 @@
 #include <jni.h>
 #include "violin.h"
 extern "C" JNIEXPORT jbyteArray JNICALL
-Java_com_waltzeria_wspo_MainActivity_renderWav(JNIEnv* env, jobject, jintArray notes, jint bpm, jint sr, jfloatArray knobs) {
-    jsize n = env->GetArrayLength(notes);
-    std::vector<jint> v(n);
-    env->GetIntArrayRegion(notes, 0, n, v.data());
-    float k[9] = {};
-    env->GetFloatArrayRegion(knobs, 0, 9, k);
-    auto w = wspo::renderWav(v.data(), n, bpm, sr, k);
+Java_com_waltzeria_wspo_MainActivity_renderWav(JNIEnv* env, jobject, jintArray notes, jint bpm, jint sr,
+                                               jfloatArray knobs, jfloatArray bends, jintArray curve) {
+    std::vector<jint> n(env->GetArrayLength(notes)), c(env->GetArrayLength(curve));
+    std::vector<float> b(env->GetArrayLength(bends));
+    float k[10] = {};
+    env->GetIntArrayRegion(notes, 0, jsize(n.size()), n.data());
+    env->GetIntArrayRegion(curve, 0, jsize(c.size()), c.data());
+    env->GetFloatArrayRegion(bends, 0, jsize(b.size()), b.data());
+    env->GetFloatArrayRegion(knobs, 0, 10, k);
+    auto w = wspo::renderWav(n.data(), int(n.size()), bpm, sr, k, b.empty() ? nullptr : b.data(), c.data(), int(c.size()));
     jbyteArray out = env->NewByteArray(jsize(w.size()));
     if (out) env->SetByteArrayRegion(out, 0, jsize(w.size()), reinterpret_cast<const jbyte*>(w.data()));
+    return out;
+}
+extern "C" JNIEXPORT jfloatArray JNICALL
+Java_com_waltzeria_wspo_MainActivity_autoBend(JNIEnv* env, jobject, jint midi, jint start, jint len, jint art,
+                                              jint bpm, jfloat depth, jfloat rate) {
+    auto p = wspo::autoBend(midi, start, len, art < 0 ? 0 : art, bpm, depth, rate);
+    jfloatArray out = env->NewFloatArray(jsize(p.size()));
+    if (out) env->SetFloatArrayRegion(out, 0, jsize(p.size()), p.data());
     return out;
 }
