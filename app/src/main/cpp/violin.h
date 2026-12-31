@@ -6,6 +6,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <utility>
+#include <functional>
 #include <vector>
 #include "reverb.h"
 namespace wspo {
@@ -45,7 +46,7 @@ const Style STYLE[15] = {
     {.001,.02,0,0,0,0,1,1.2,0,.96},    {.06,.1,1,0,.5,.07,1.35,2,3,.95},
     {.09,.14,1,0,.7,.28,.75,.3,.6,.95}};
 
-constexpr double BODY_GAIN = 0.4;
+constexpr double BODY_GAIN = 0.5, SLIP_V0 = 0.04, FORCE_LO = 0.05, HIGH_EASE = 0.9;
 struct N { int midi, start, len, vel, art, pan, track; const float* bend = nullptr; int points = 0; int id = 0; };
 
 // Smart picks from length, velocity, tempo and whether neighbours connect.
@@ -109,18 +110,82 @@ inline double curveAt(const float* p, int n, double t) {
     return (2*u3 - 3*u2 + 1) * p[2*i+1] + (u3 - 2*u2 + u) * h * slope(i)
          + (3*u2 - 2*u3) * p[2*i+3] + (u3 - u2) * h * slope(i + 1);
 }
+// Violin body: a direct path plus air, wood and bridge resonances; the channels differ slightly.
+inline std::vector<Mode> bodyModes(int ch, double r) {
+        std::vector<Mode> modes = {{278,9,2.6,r}, {405,12,1,r}, {462,13,2,r}, {552,14,2,r}, {700,9,1.1,r}, {860,10,.8,r}};
+        Noise random{12345}, side{uint32_t(99 + ch)};
+        for (double f = 980; f < 12000; f *= 1.082) {
+            double hill = std::log2(f / 2700) / 0.7, hollow = std::log2(f / 1350) / 0.25;
+            double gain = (0.08 + 0.16 * std::exp(-hill * hill)) * (1 - 0.4 * std::exp(-hollow * hollow))
+                          * (f > 6500 ? std::pow(6500 / f, 1.6) : 1.0) * std::pow(10.0, 0.22 * random());
+            double sign = 1;
+            double freq = f * (1 + 0.03 * random() + 0.007 * side()), q = 11 + 5 * random();
+            modes.push_back(Mode(freq, q, sign * gain, r));
+        }
+        return modes;
+}
+struct Body {
+    std::vector<Mode> modes[2]; double before[2] = {}, high[2] = {}, warm[2] = {}, h, presence;
+    explicit Body(int sr) : h(std::exp(-2 * PI * 170 / sr)), presence(1 - std::exp(-2 * PI * 3000 / sr)) {
+        for (int ch = 0; ch < 2; ++ch) modes[ch] = bodyModes(ch, sr);
+    }
+    void process(std::vector<float>& m) {
+        for (size_t i = 0; i < m.size(); ++i) {
+            int c = i & 1; double x = m[i];
+            high[c] = h * (high[c] + x - before[c]); before[c] = x;
+            warm[c] += presence * (x - warm[c]);
+            double y = 0.55 * high[c] + 1.1 * (x - warm[c]);
+            for (auto& mode : modes[c]) y += mode.run(x);
+            m[i] = float(BODY_GAIN * y);
+        }
+    }
+};
+inline void limit(std::vector<float>& m) {
+    for (float& v : m) {
+        float a = std::fabs(v);
+        if (a > 0.8f) v = std::copysign(0.8f + 0.19f * std::tanh((a - 0.8f) / 0.19f), v);
+    }
+}
+// Output path of a held key: blocks go through body and room to the sink (0 hold, 1 released, 2 stop).
+struct Live {
+    Body body; acoustics::Reverb room; std::function<int(std::vector<float>&)> sink;
+    std::vector<float> block; int state = 0;
+    Live(int sr, int space, float amount, std::function<int(std::vector<float>&)> out)
+        : body(sr), room(sr, space, amount), sink(std::move(out)) {}
+    int push(float l, float r) {
+        block.push_back(l); block.push_back(r);
+        if (block.size() == 2048) { body.process(block); room.process(block); limit(block); state = sink(block); block.clear(); }
+        return state;
+    }
+};
+// Rosin friction curve (static 1.2 falling to 0.35), solved against the string each sample, with
+// hysteresis: a slipping string keeps slipping for as long as a sliding solution exists.
+struct Friction {
+    bool slipping = false;
+    double run(double dv, double force) {
+        const double mus = 1.2, mud = 0.35, v0 = SLIP_V0;
+        double s = std::fabs(dv);
+        if (!slipping && s <= force * mus) return dv;
+        double c = s - force * mud, disc = (v0 - c) * (v0 - c) - 4 * v0 * (force * mus - s);
+        if (disc >= 0) {
+            double u = (c - v0 + std::sqrt(disc)) / 2;
+            if (u > 0) { slipping = true; return std::copysign(s - u, dv); }
+        }
+        slipping = false;
+        return dv;
+    }
+};
 struct String {
-    Delay neck, bridge; double lp = 0;
-    double run(double loop, double beta, double pole, double gain, double bow, double slope, bool bowing,
+    Delay neck, bridge; double lp = 0; Friction grip;
+    double run(double loop, double beta, double pole, double gain, double bow, double force,
                double noise, double hit) {
         double in = bridge.read(loop * beta);
         lp = (1 - pole) * gain * in + pole * lp;
         double br = -lp, nut = -neck.read(loop * (1 - beta)), add = 0;
-        if (bowing) {
-            double dv = bow - (br + nut);
-            double grip = std::min(1.0, std::pow(std::fabs(dv * slope) + 0.75, -4.0));
-            add = dv * grip * (1 + 0.2 * noise) + noise * (1 - grip) * bow * 0.1;   // rosin hiss while slipping
-        }
+        if (force > 1e-6) {
+            add = grip.run(bow - (br + nut), force);
+            if (grip.slipping) add *= 1 + noise;   // rosin grain, only while sliding
+        } else grip.slipping = false;
         neck.write(float(br + add + hit)); bridge.write(float(nut + add + hit));
         return in;
     }
@@ -128,27 +193,29 @@ struct String {
 
 // One bowed line: a single note, or a slurred chain that shares bow, vibrato and string.
 inline void phrase(std::vector<float>& out, int sr, const std::vector<N>& p, int bpm, const float* k,
-                   const int* curve, int curveCount) {
+                   const int* curve, int curveCount, Live* live = nullptr) {
     auto at = [&](int step) { return size_t((long long)step * sr * 15 / bpm); };
     size_t begin = at(p[0].start), total = at(p.back().start + p.back().len) + sr * 6 / 10, i = 0;
-    String strings[2]; int live = 0;
+    String strings[2]; int which = 0;
     Noise noise{uint32_t(p[0].midi * 7919 + p[0].start * 31 + 1)};
     double mid = p[0].midi, pitch = mid, level = -1, tone = 0, low = 0, hiss = 0, drift = 0,
            loop = 0, ringLoop = 0, pan = p[0].pan;
     bool ringing = false;
     std::vector<std::vector<float>> curves;
     for (auto& n : p) curves.push_back(n.points ? std::vector<float>(n.bend, n.bend + 2 * n.points)
-        : autoBend(n.midi, n.start, n.len, n.art, bpm, k[2], k[3]));
+        : autoBend(n.midi, n.start, live ? 64 : n.len, n.art, bpm, k[2], k[3]));
+    long long releaseAt = -1;
+    double soft = 0;
     std::vector<std::pair<size_t, int>> expr;   // this track's Expression lane
     for (int c = 0; c + 2 < curveCount; c += 3) if (curve[c] == p[0].track) expr.push_back({at(curve[c+1]), curve[c+2]});
     size_t e = 0;
     double cents = curves[0][1], bend = cents, express = expr.empty() ? 1.0 : expr[0].second / 96.0;
-    for (size_t t = begin; t < total && 2 * t + 1 < out.size(); ++t) {
+    for (size_t t = begin; t < total && (live || 2 * t + 1 < out.size()); ++t) {
         while (i + 1 < p.size() && t >= at(p[i + 1].start)) {
             int jump = std::abs(p[i + 1].midi - p[i].midi);
             ++i;
             if (jump > 5 && k[7] < 0.7f) {   // string crossing: the old string rings while the bow moves over
-                ringLoop = loop; ringing = true; live ^= 1; strings[live] = String();
+                ringLoop = loop; ringing = true; which ^= 1; strings[which] = String();
                 mid = pitch = p[i].midi;
             }
         }
@@ -165,7 +232,7 @@ inline void phrase(std::vector<float>& out, int sr, const std::vector<N>& p, int
         double a = 1 - std::exp(-1.0 / (sr * glide));
         mid += (goal - mid) * a; pitch += (mid - pitch) * a;
         double length = dur > 0 ? dur : 1;
-        if ((t & 31) == 0) cents = curveAt(curves[i].data(), int(curves[i].size() / 2), std::min(1.0, since / length));
+        if ((t & 31) == 0) cents = curveAt(curves[i].data(), int(curves[i].size() / 2), live ? (since < 8 ? since : 4 + std::fmod(since - 4, 4.0)) / 8 : std::min(1.0, since / length));
         bend += (cents - bend) * 0.004;
         double f = 440.0 * std::pow(2.0, (pitch + bend / 100 - 69) / 12.0);
         while (e + 1 < expr.size() && expr[e + 1].first <= t) ++e;
@@ -175,10 +242,12 @@ inline void phrase(std::vector<float>& out, int sr, const std::vector<N>& p, int
         express += (x / 96.0 - express) * 0.002;
         double want = n.vel / 127.0 * (0.3 + 0.7 * k[0]) * express;
         level = level < 0 ? want : level + (want - level) * (1 - std::exp(-1.0 / (sr * 0.06)));
-        bool lifted = last && since > (n.art == SPICCATO ? 0.075 : dur * s.hold);
+        double stopAt = n.art == SPICCATO ? 0.075 : !live ? dur * s.hold : n.art == STACCATO ? 0.14
+                        : releaseAt >= 0 ? double(releaseAt - (long long)at(n.start)) / sr : 1e9;
+        bool lifted = last && since > stopAt;
         double env = std::min(1.0, age / STYLE[p[0].art].att);
         env = env * env * (3 - 2 * env);
-        if (lifted) env *= std::max(0.0, 1 - (since - dur * s.hold) / s.rel);
+        if (lifted) env *= std::max(0.0, 1 - (since - stopAt) / s.rel);
         if (n.art == SPICCATO) env = since < 0.075 ? std::sin(PI * since / 0.075) : 0;   // one bounce
         double accent = 1 + s.accent * std::exp(-since / 0.045);
         double swell = dur > 0.6 ? 1 + 0.18 * std::sin(PI * std::min(1.0, since / dur)) : 1;
@@ -186,63 +255,46 @@ inline void phrase(std::vector<float>& out, int sr, const std::vector<N>& p, int
         double dip = slurred ? 1 - 0.22 * std::exp(-change * change) : 1;   // finger change
         double speed = (0.03 + 0.17 * level) * env * accent * swell * dip * (1 + 3 * drift);
         if (n.art == TREMOLO) speed *= std::tanh(3 * std::sin(2 * PI * 6.5 * since + 0.4));   // real bow reversals
-        double slope = 1.5 * (1.5 - k[4]) / s.press * (1.15 - 0.3 * level)
-                       / (1 + 0.7 * s.accent * std::exp(-since / 0.03));   // bite of extra pressure
-        double bite = slurred ? 1.5 * std::exp(-since / 0.01) : 5 * (0.5 + s.accent) * std::exp(-age / 0.035);
-
+        // bow force as a share of Schelleng's maximum for this speed and position; it lifts with the bow
+        double beta = s.beta > 0 ? s.beta : 0.1 + 0.16 * k[5];
+        double force = pluck ? 0 : (FORCE_LO + 0.6 * k[4]) * s.press * (0.03 + 0.17 * level) / (0.85 * beta)
+                       * env * (1 + 0.5 * s.accent * std::exp(-since / 0.03))
+                       * std::pow(std::min(1.0, 600 / f), HIGH_EASE);
+        double bite = slurred ? 0.3 * std::exp(-since / 0.01) : (0.5 + s.accent) * std::exp(-age / 0.02);
+        double grain = hiss * 0.06 * std::min(s.noise, 1.5) * (1 + bite);
         double pole = std::clamp(0.52 - 0.2 * k[6] - 0.2 * level + (n.midi < 62 ? 0.07 : n.midi < 69 ? 0.03 : n.midi < 76 ? 0.0 : -0.03), 0.14, 0.7);
         double o = 2 * PI * f / sr;
         loop = sr / f - std::atan2(pole * std::sin(o), 1 - pole * std::cos(o)) / o;
         double hit = 0;
-        if (n.art == PIZZICATO && since * sr < loop) hit = (hiss + 0.3 * white) * 0.6 * n.vel / 127.0;
-        if (n.art == COLLEGNO && since < 0.004) hit = white * 0.4 * n.vel / 127.0;
-        double beta = s.beta > 0 ? s.beta : 0.1 + 0.16 * k[5];
-        double y = strings[live].run(loop, beta, pole, pluck || lifted ? s.ring : 0.97, speed, slope,
-                                     !pluck && env > 0, hiss * s.noise * (1 + bite), hit);
-        if (ringing) y += strings[1 - live].run(ringLoop, beta, pole, 0.975, 0, 1, false, 0, 0);
+        if (pluck && since * sr < loop) {   // a released displacement at the pluck point, not a noise burst
+            double point = n.art == PIZZICATO ? 0.13 : 0.06;
+            soft += ((since * sr < point * loop ? 1 - point : -point) - soft)
+                    * (n.art == PIZZICATO ? 0.2 + 0.3 * n.vel / 127.0 : 0.7);
+            hit = soft * 0.34 * n.vel / 127.0;
+        }
+        double decay = std::clamp(1.3 * std::sqrt(196 / f), 0.35, 1.3) * (n.art == COLLEGNO ? 0.4 : 1.0);
+        double ring = pluck ? std::pow(10.0, -3.0 / (f * decay)) : s.ring;
+        double y = strings[which].run(loop, beta, pole, pluck || lifted ? ring : 0.97, speed, force, grain, hit);
+        if (ringing) y += strings[1 - which].run(ringLoop, beta, pole, 0.975, 0, 0, 0, 0);
 
         double cut = std::min((5000 + 11000 * k[6] * (0.4 + level)) * s.bright, 18000.0);
         double c = std::exp(-2 * PI * cut / sr);
         tone = (1 - c) * y + c * tone;
         low += 0.11 * (tone - low);
         y = n.art == PONTICELLO ? 1.6 * (tone - 0.7 * low) : tone;
-        if (!pluck) y += (white - hiss) * speed * 0.035 * s.noise;   // bow "air"
+        if (!pluck) y += (white - hiss) * speed * 0.006;   // bow "air"
         y *= (0.35 + 0.65 * express) * (0.2 + 0.8 * k[1]) * (pluck ? 1.4 : 1.0) * std::min(1.0, double(total - t) / (0.03 * sr));
         pan += (n.pan - pan) * 0.002;
         double angle = std::clamp(pan / 128.0, 0.0, 1.0) * PI / 2;
-        out[2 * t] += float(y * std::cos(angle) * 1.414);
-        out[2 * t + 1] += float(y * std::sin(angle) * 1.414);
+        float l = float(y * std::cos(angle) * 1.414), rr = float(y * std::sin(angle) * 1.414);
+        if (!live) { out[2 * t] += l; out[2 * t + 1] += rr; continue; }
+        int state = live->push(l, rr);
+        if (state == 2) break;
+        if (state == 1 && releaseAt < 0) { releaseAt = (long long)t; total = t + 2 * sr; }
+        if (pluck && since > 2.5) break;
     }
 }
 
-// Violin body: a direct path keeps full bandwidth; air, wood and bridge resonances colour it.
-// The two channels differ slightly, like two microphones in front of one instrument.
-inline void body(std::vector<float>& m, int sr) {
-    double r = sr;
-    for (int ch = 0; ch < 2; ++ch) {
-        std::vector<Mode> modes = {{278,9,2.6,r}, {405,12,1,r}, {462,13,2,r}, {552,14,2,r}, {700,9,1.1,r}, {860,10,.8,r}};
-        Noise random{12345}, side{uint32_t(99 + ch)};
-        for (double f = 980; f < 12000; f *= 1.082) {
-            double hill = std::log2(f / 2700) / 0.7, hollow = std::log2(f / 1350) / 0.25;
-            double gain = (0.08 + 0.16 * std::exp(-hill * hill)) * (1 - 0.4 * std::exp(-hollow * hollow))
-                          * (f > 6500 ? std::pow(6500 / f, 1.6) : 1.0) * std::pow(10.0, 0.22 * random());
-            double sign = 1;
-            double freq = f * (1 + 0.03 * random() + 0.007 * side()), q = 11 + 5 * random();
-            modes.push_back(Mode(freq, q, sign * gain, r));
-        }
-        const double h = std::exp(-2 * PI * 170 / r);
-        double before = 0, high = 0, warm = 0;
-        const double presence = 1 - std::exp(-2 * PI * 3000 / r);
-        for (size_t i = ch; i < m.size(); i += 2) {
-            double x = m[i];
-            high = h * (high + x - before); before = x;
-            warm += presence * (x - warm);
-            double y = 0.55 * high + 1.1 * (x - warm);
-            for (auto& mode : modes) y += mode.run(x);
-            m[i] = float(BODY_GAIN * y);
-        }
-    }
-}
 
 // Sorts, resolves Smart and chains slurred notes.
 inline std::vector<std::vector<N>> group(std::vector<N>& notes, int bpm) {
@@ -277,6 +329,15 @@ inline std::vector<int> slurs(const int* d, int count, int bpm) {
     return out;
 }
 
+// Synthesises a held key block by block for as long as the sink keeps asking.
+inline void hold(int midi, int vel, int art, int sr, const float* k, std::function<int(std::vector<float>&)> sink) {
+    std::vector<N> n = {{midi, 0, 1 << 22, vel, art, 64, 0}};
+    resolve(n, 120);
+    Live live(sr, int(k[9]), k[8], std::move(sink));
+    std::vector<float> none;
+    phrase(none, sr, n, 120, k, nullptr, 0, &live);
+}
+
 // data: {midi, startStep, lengthSteps, velocity, articulation, pan, track}*
 // k: dynamics, expression, vibrato depth, vibrato speed, pressure, position, brightness, glide, room
 inline std::vector<uint8_t> renderWav(const int* d, int count, int bpm, int sr, const float* k,
@@ -294,12 +355,9 @@ inline std::vector<uint8_t> renderWav(const int* d, int count, int bpm, int sr, 
     size_t frames = size_t((long long)end * sr * 15 / bpm) + size_t(sr * (acoustics::space(space).rt60 * 0.8 + 0.7));
     std::vector<float> mix(frames * 2, 0.f);
     for (auto& p : phrases) phrase(mix, sr, p, bpm, k, curve, curveCount);
-    body(mix, sr);
+    Body(sr).process(mix);
     acoustics::reverb(mix, sr, space, k[8]);
-    for (float& v : mix) {   // soft limiter for dense passages
-        float a = std::fabs(v);
-        if (a > 0.8f) v = std::copysign(0.8f + 0.19f * std::tanh((a - 0.8f) / 0.19f), v);
-    }
+    limit(mix);
     uint32_t data = uint32_t(frames * 4);
     std::vector<uint8_t> w(44 + data);
     auto str = [&](int o, const char* s) { std::memcpy(&w[o], s, 4); };

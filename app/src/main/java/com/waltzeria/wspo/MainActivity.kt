@@ -519,15 +519,17 @@ class MainActivity : ComponentActivity() {
 
     private fun edit(action: () -> Unit) { halt(); action(); save() }
 
+    private fun newTrack() = AudioTrack.Builder()
+        .setAudioFormat(AudioFormat.Builder().setSampleRate(SR)
+            .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+            .setChannelMask(AudioFormat.CHANNEL_OUT_STEREO).build())
+        .setBufferSizeInBytes(2 * AudioTrack.getMinBufferSize(SR,
+            AudioFormat.CHANNEL_OUT_STEREO, AudioFormat.ENCODING_PCM_16BIT))
+        .build()
+
     // Streamed, so song length is not limited by one static audio buffer.
     private fun startTrack(wav: ByteArray, from: Int): AudioTrack {
-        val t = AudioTrack.Builder()
-            .setAudioFormat(AudioFormat.Builder().setSampleRate(SR)
-                .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
-                .setChannelMask(AudioFormat.CHANNEL_OUT_STEREO).build())
-            .setBufferSizeInBytes(2 * AudioTrack.getMinBufferSize(SR,
-                AudioFormat.CHANNEL_OUT_STEREO, AudioFormat.ENCODING_PCM_16BIT))
-            .build()
+        val t = newTrack()
         t.play()
         thread {
             runCatching {
@@ -1354,34 +1356,34 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private class Voice { var track: AudioTrack? = null; var released = false }
+    private class Voice(val track: AudioTrack) {
+        @Volatile var released = false
+        fun write(pcm: ByteArray): Int { // the engine calls this for every block while the key is down
+            if (track.write(pcm, 0, pcm.size) < 0) return 2
+            return if (released) 1 else 0
+        }
+    }
+
+    private external fun hold(midi: Int, vel: Int, art: Int, sr: Int, knobs: FloatArray, voice: Voice)
 
     private fun press(midi: Int, vel: Int): Voice {
-        val voice = Voice()
+        val track = newTrack()
+        val voice = Voice(track)
         val art = brush
         val sound = knobs.toFloatArray() + space.toFloat()
         thread {
-            val wav = renderWav(intArrayOf(midi, 0, 24, vel, art, 64, 0), 120, SR, sound, FloatArray(1), IntArray(0))
-            runOnUiThread {
-                runCatching { voice.track = startTrack(wav, 44) }
-                if (voice.released) release(voice)
+            runCatching {
+                track.play()
+                hold(midi, vel, art, SR, sound, voice)
+                track.stop()
+                Thread.sleep(300)
             }
+            track.release()
         }
         return voice
     }
 
-    private fun release(voice: Voice) {
-        voice.released = true
-        val t = voice.track ?: return
-        voice.track = null
-        thread {
-            runCatching {
-                Thread.sleep(150)
-                for (i in 8 downTo 0) { t.setVolume(i / 8f); Thread.sleep(12) }
-                t.pause(); t.flush(); t.release()
-            }
-        }
-    }
+    private fun release(voice: Voice) { voice.released = true }
 
     @Composable
     private fun Keyboard() {
@@ -1403,9 +1405,8 @@ class MainActivity : ComponentActivity() {
                             if (can) detectTapGestures(onPress = { at -> // lower on the key = stronger
                                 down = true
                                 val voice = press(m, (40 + 87 * at.y / size.height).toInt().coerceIn(40, 127))
-                                tryAwaitRelease()
-                                release(voice)
-                                down = false
+                                // finally: closing the keyboard must not leave a note ringing forever
+                                try { tryAwaitRelease() } finally { release(voice); down = false }
                             })
                         }, Alignment.BottomCenter) {
                         if (m % 12 == 0) Text(name(m), color = Color.DarkGray, fontSize = 10.sp)

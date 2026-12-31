@@ -44,5 +44,13 @@ int main() {
     assert(rms(render({69, 0, 4, 90, 0, 0, 0}, 0)) > rms(render({69, 0, 4, 90, 0, 0, 0}, 1)) * 1.3);
     const int two[] = {69,0,4,90,1,64,0, 71,4,4,90,1,64,0};
     assert(wspo::slurs(two, 14, 120)[1] == 0);
+    size_t got = 0; double late = 0;   // a held key must keep sounding, then end on release
+    wspo::hold(69, 90, 0, sr, k, [&](std::vector<float>& b) {
+        got += b.size() / 2;
+        if (got > sr * 19 && got < sr * 20) for (float x : b) late = std::max(late, (double)std::fabs(x));
+        return got > sr * 20 ? 1 : 0;
+    });
+    fprintf(stderr, "held %.1f s level %.3f\n", got / double(sr), late);
+    assert(got > sr * 20 && got < sr * 24 && late > 0.02);
     puts("PASS");
 }
