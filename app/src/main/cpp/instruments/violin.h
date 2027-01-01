@@ -226,7 +226,7 @@ struct String {
 };
 
 // One bowed line: a single note, or a slurred chain that shares bow, vibrato and string.
-struct Offline { int push(float, float) { return 0; } };
+struct Offline { int push(float, float) { return 0; } double expression() const { return -1; } };
 template <class Live = Offline>
 void phrase(std::vector<float>& out, int sr, const std::vector<N>& p, int bpm, const float* k,
                    const int* curve, int curveCount, Live* live = nullptr) {
@@ -336,6 +336,7 @@ void phrase(std::vector<float>& out, int sr, const std::vector<N>& p, int bpm, c
         double x = expr.empty() ? 96 : expr[e].second;
         if (e + 1 < expr.size() && t > expr[e].first)
             x += (expr[e+1].second - x) * double(t - expr[e].first) / double(expr[e+1].first - expr[e].first);
+        if (live && live->expression() >= 0) x = live->expression() * 96;   // played live
         express += (x / 96.0 - express) * 0.002;
         double want = n.vel / 127.0 * (0.3 + 0.7 * k[0]) * express;
         level = level < 0 ? want : level + (want - level) * (1 - std::exp(-1.0 / (sr * 0.06)));

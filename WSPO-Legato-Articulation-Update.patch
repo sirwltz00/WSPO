@@ -1,0 +1,429 @@
+--- /mnt/data/wspo_baseline/app/src/main/cpp/articulations/bowed_strings.h	2027-01-01 06:47:19.000000000 +0000
++++ app/src/main/cpp/articulations/bowed_strings.h	2027-01-01 12:10:31.481879376 +0000
+@@ -19,11 +19,35 @@
+ };
+ inline bool isPlucked(int art) { return art == PIZZICATO || art == COLLEGNO; }
+ inline bool crossesString(int semitones, float portamento) { return semitones > 5 && portamento < 0.7f; }
+-inline int trillOffset(int art, double since, const Technique& t) {
+-    return art == TRILL && std::fmod(since * t.trillHz, 1.0) > 0.5 ? 2 : 0;
+-}
+-inline double glideTime(int art, float portamento) {
+-    return art == TRILL || art == RUNS ? 0.004 : 0.0025 + 0.12 * portamento * portamento * portamento;
++inline double trillOffset(int art, double since, const Technique& t) {
++    if (art != TRILL) return 0.0;
++    // Alternate the upper note with short eased finger changes instead of a hard
++    // square-wave semitone jump. This keeps trills articulated without sounding gated.
++    const double phase = std::fmod(std::max(0.0, since) * t.trillHz, 1.0);
++    constexpr double edge = 0.035;
++    auto ease = [](double x) {
++        x = std::clamp(x, 0.0, 1.0);
++        return x * x * (3.0 - 2.0 * x);
++    };
++    if (phase < 0.5 - edge) return 0.0;
++    if (phase < 0.5 + edge) return 2.0 * ease((phase - (0.5 - edge)) / (2.0 * edge));
++    if (phase < 1.0 - edge) return 2.0;
++    return 2.0 * (1.0 - ease((phase - (1.0 - edge)) / (2.0 * edge)));
++}
++// Legato is a connected bow gesture, not an automatic glissando. With the Portamento
++// control at zero, only a tiny 3 ms pitch hand-off is used to avoid a discontinuity.
++// Raising the control adds an eased finger slide. variation is deliberately bounded
++// to +/-10% so repeated transitions are related but not mechanically identical.
++inline double legatoTransitionTime(int semitones, float portamento, double variation = 1.0) {
++    const double amount = std::clamp(double(portamento), 0.0, 1.0);
++    if (amount < 0.025) return 0.003;
++    const double interval = std::clamp(std::abs(semitones) / 7.0, 0.55, 1.45);
++    const double base = 0.018 + 0.19 * std::pow(amount, 1.45) * interval;
++    return base * std::clamp(variation, 0.90, 1.10);
++}
++inline double smootherStep(double x) {
++    x = std::clamp(x, 0.0, 1.0);
++    return x * x * x * (x * (x * 6.0 - 15.0) + 10.0);
+ }
+ inline double bowStopTime(int art, const Style& s, double dur, bool held, bool released, double releasedAt,
+                           const Technique& t) {
+@@ -43,11 +67,16 @@
+     return dur > 0.6 ? 1 + 0.18 * std::sin(PI * std::min(1.0, since / dur)) : 1;
+ }
+ inline double fingerChange(bool slurred, double since) {
+-    double change = (since - 0.012) / 0.016;
+-    return slurred ? 1 - 0.22 * std::exp(-change * change) : 1;
++    // A small transfer of left-hand pressure, not a note retrigger or a large
++    // amplitude hole. The bow remains engaged through the whole slur.
++    const double change = (since - 0.020) / 0.034;
++    return slurred ? 1.0 - 0.065 * std::exp(-change * change) : 1.0;
+ }
+ inline double bowReversal(int art, double since, const Technique& t) {   // tremolo
+-    return art == TREMOLO ? std::tanh(3 * std::sin(2 * PI * t.tremoloHz * since + 0.4)) : 1.0;
++    if (art != TREMOLO) return 1.0;
++    const double phase = 2.0 * PI * t.tremoloHz * since + 0.4;
++    // Smooth velocity reversal with a slight asymmetry between the two bow strokes.
++    return std::sin(phase) * (0.90 + 0.10 * std::sin(2.0 * phase + 0.6));
+ }
+ inline double pluckExcitation(int art, int vel, double sample, double period, double& soft, const Technique& t) {
+     if (sample >= period) return 0;
+--- /mnt/data/wspo_baseline/app/src/main/cpp/instruments/violin.h	2027-01-01 11:50:34.000000000 +0000
++++ app/src/main/cpp/instruments/violin.h	2027-01-01 12:15:30.662302444 +0000
+@@ -16,6 +16,31 @@
+ 
+ constexpr double BODY_GAIN = 0.68, FORCE_LO = 0.05, HIGH_EASE = 0.9;
+ constexpr Technique VIOLIN_TECHNIQUE = {0.075, 0.14, 6.5, 7.5, 0.13, 0.06, 0.34, 1.3, 196};
++
++// Distinct open-string identities. The chosen string is the highest open string
++// that can play the pitch within a practical two-octave stopped range. This is a
++// deterministic default fingering, not a claim to solve every possible violin fingering.
++struct StringProfile {
++    double loopLoss, spectralCut, bowPressure, bowPosition, torsionShare, rosin;
++};
++constexpr StringProfile VIOLIN_STRINGS[4] = {
++    { 0.065, 0.90, 1.045, 1.035, 0.22, 1.06 }, // G: wound, darker, heavier response
++    { 0.035, 0.95, 1.025, 1.018, 0.23, 1.03 }, // D: wound, warm middle-low register
++    { 0.000, 1.00, 1.000, 1.000, 0.25, 1.00 }, // A: balanced reference string
++    {-0.035, 1.055, 0.975, 0.978, 0.28, 0.97 } // E: plain, bright, light response
++};
++inline int violinStringIndex(int midi) {
++    constexpr int open[4] = {55, 62, 69, 76};
++    int selected = 0, smallestStop = 1000;
++    for (int i = 0; i < 4; ++i) {
++        const int stopped = midi - open[i];
++        if (stopped >= 0 && stopped <= 24 && stopped < smallestStop) {
++            selected = i;
++            smallestStop = stopped;
++        }
++    }
++    return selected;
++}
+ inline std::vector<float> autoBend(int midi, int start, int len, int art, int bpm, float depth, float rate) {
+     return autoBend(STYLE, midi, start, len, art, bpm, depth, rate);
+ }
+@@ -180,6 +205,7 @@
+ };
+ struct String {
+     Delay neck, bridge, twistNeck, twistBridge; double lp = 0; Friction grip;
++    double torsionShare = 0.25;
+     double run(double loop, double beta, double pole, double gain, double bow, double force,
+                double noise, double hit) {
+         double in = bridge.read(loop * beta);
+@@ -191,7 +217,7 @@
+         if (force > 1e-6) {
+             add = grip.run(bow - (br + nut + tb + tn), force);
+             if (grip.slipping) add *= 1 + noise;   // rosin grain, only while sliding
+-            twist = 0.25 * add; add *= 0.75;   // share by the two wave impedances
++            twist = torsionShare * add; add *= (1.0 - torsionShare); // string-dependent torsional coupling
+         } else grip.slipping = false;
+         neck.write(float(br + add + hit)); bridge.write(float(nut + add + hit));
+         twistNeck.write(float(tb + twist)); twistBridge.write(float(tn + twist));
+@@ -208,9 +234,31 @@
+     size_t begin = at(p[0].start), total = at(p.back().start + p.back().len) + sr * 6 / 10, i = 0;
+     String strings[2]; int which = 0;
+     Noise noise{uint32_t(p[0].midi * 7919 + p[0].start * 31 + 1)};
+-    double mid = p[0].midi, pitch = mid, level = -1, tone = 0, low = 0, hiss = 0, drift = 0,
++    double pitch = p[0].midi, pitchFrom = pitch, pitchTo = pitch;
++    size_t pitchTransitionStart = begin;
++    double pitchTransitionFrames = 0.0;
++    double level = -1, tone = 0, low = 0, hiss = 0, drift = 0,
+            loop = 0, ringLoop = 0, pan = p[0].pan;
+     bool ringing = false;
++
++    // Small, repeatable performance differences: bow speed +/-10%, bow pressure
++    // +/-5%, bow contact point +/-0.004, and a restrained texture variation.
++    // Seed by note identity so offline renders remain deterministic.
++    double bowSpeedVariation = 1.0, bowForceVariation = 1.0;
++    double bowPositionVariation = 0.0, textureVariation = 1.0, contactVariation = 1.0;
++    auto varyGesture = [&](const N& note) {
++        const uint32_t seed = uint32_t(note.midi + 1) * 73856093u
++                            ^ uint32_t(note.start + 1) * 19349663u
++                            ^ uint32_t(note.track + 1) * 83492791u;
++        Noise variation{seed};
++        auto unit = [&]() { return 0.5 * (variation() + 1.0); };
++        bowSpeedVariation = 0.90 + 0.20 * unit();
++        bowForceVariation = 0.95 + 0.10 * unit();
++        bowPositionVariation = (unit() - 0.5) * 0.008;
++        textureVariation = 0.96 + 0.08 * unit();
++        contactVariation = 0.90 + 0.20 * unit();
++    };
++    varyGesture(p[0]);
+     std::vector<std::vector<float>> curves;
+     for (auto& n : p) curves.push_back(n.points ? std::vector<float>(n.bend, n.bend + 2 * n.points)
+         : autoBend(n.midi, n.start, live ? 64 : n.len, n.art, bpm, k[2], k[3]));
+@@ -222,14 +270,37 @@
+     double cents = curves[0][1], bend = cents, express = expr.empty() ? 1.0 : expr[0].second / 96.0;
+     for (size_t t = begin; t < total && (live || 2 * t + 1 < out.size()); ++t) {
+         while (i + 1 < p.size() && t >= at(p[i + 1].start)) {
+-            int jump = std::abs(p[i + 1].midi - p[i].midi);
++            const int jump = std::abs(p[i + 1].midi - p[i].midi);
+             ++i;
+-            if (crossesString(jump, k[7])) {   // string crossing: the old string rings while the bow moves over
++            const bool changesString = violinStringIndex(p[i + 1].midi) != violinStringIndex(p[i].midi);
++            if (changesString && k[7] < 0.7f) { // preserve the old string while the bow transfers
+                 ringLoop = loop; ringing = true; which ^= 1; strings[which] = String();
+-                mid = pitch = p[i].midi;
+             }
++            pitchFrom = pitch;
++            pitchTo = p[i].midi;
++            pitchTransitionStart = t;
++            if (p[i].art == LEGATO) {
++                // Optional, eased portamento on top of the connected slur. A seeded
++                // +/-10% time variation prevents identical mechanical slides.
++                const uint32_t seed = uint32_t(p[i].midi + 3) * 2654435761u
++                                    ^ uint32_t(p[i].start + 7) * 2246822519u;
++                Noise portamentoRandom{seed};
++                const double jitter = 0.90 + 0.20 * (0.5 * (portamentoRandom() + 1.0));
++                pitchTransitionFrames = legatoTransitionTime(jump, k[7], jitter) * sr;
++            } else {
++                pitchTransitionFrames = 0.0;
++                pitch = pitchTo;
++            }
++            varyGesture(p[i]);
+         }
+-        const N& n = p[i]; const Style& s = STYLE[n.art];
++        const N& n = p[i];
++        const int stringIndex = violinStringIndex(n.midi);
++        const StringProfile& stringProfile = VIOLIN_STRINGS[stringIndex];
++        strings[which].torsionShare = stringProfile.torsionShare;
++        Style s = STYLE[n.art];
++        s.bright *= textureVariation;
++        s.noise *= textureVariation;
++        if (s.beta > 0.0) s.beta = std::clamp(s.beta + bowPositionVariation, 0.015, 0.45);
+         double since = double(t - at(n.start)) / sr, age = double(t - begin) / sr;
+         double dur = double(at(n.start + n.len) - at(n.start)) / sr;
+         bool pluck = isPlucked(n.art), last = i + 1 == p.size(), slurred = i > 0;
+@@ -237,10 +308,26 @@
+         hiss += 0.35 * (white - hiss);
+         drift += 0.0006 * (noise() - drift);
+ 
+-        double goal = n.midi + trillOffset(n.art, since, VIOLIN_TECHNIQUE);
+-        double glide = glideTime(n.art, k[7]);
+-        double a = 1 - std::exp(-1.0 / (sr * glide));
+-        mid += (goal - mid) * a; pitch += (mid - pitch) * a;
++        Technique noteTechnique = VIOLIN_TECHNIQUE;
++        noteTechnique.spiccatoContact *= contactVariation;
++        noteTechnique.heldStaccato *= contactVariation;
++        noteTechnique.tremoloHz *= contactVariation;
++        noteTechnique.trillHz *= contactVariation;
++        noteTechnique.pizzPoint *= contactVariation;
++        noteTechnique.colLegnoPoint *= contactVariation;
++        noteTechnique.pizzDecay *= textureVariation;
++        noteTechnique.pluckLevel *= bowForceVariation;
++        const double goal = n.midi + trillOffset(n.art, since, noteTechnique);
++        if (pitchTransitionFrames > 0.0) {
++            const double progress = double(t - pitchTransitionStart) / pitchTransitionFrames;
++            const double eased = smootherStep(progress);
++            pitch = pitchFrom + (pitchTo - pitchFrom) * eased;
++            // A tiny, transient finger-contact deviation (less than two cents) adds
++            // life to the transfer without turning the slur into a pitch-bend effect.
++            if (progress > 0.0 && progress < 1.0)
++                pitch += 0.012 * std::sin(PI * std::clamp(progress, 0.0, 1.0));
++            if (progress >= 1.0) { pitch = pitchTo; pitchTransitionFrames = 0.0; }
++        } else if (i == 0 || n.art != LEGATO) pitch = goal;
+         double length = dur > 0 ? dur : 1;
+         if ((t & 31) == 0) cents = curveAt(curves[i].data(), int(curves[i].size() / 2), live ? (since < 8 ? since : 4 + std::fmod(since - 4, 4.0)) / 8 : std::min(1.0, since / length));
+         bend += (cents - bend) * 0.004;
+@@ -253,17 +340,21 @@
+         double want = n.vel / 127.0 * (0.3 + 0.7 * k[0]) * express;
+         level = level < 0 ? want : level + (want - level) * (1 - std::exp(-1.0 / (sr * 0.06)));
+         double stopAt = bowStopTime(n.art, s, dur, live != nullptr, releaseAt >= 0,
+-                                    double(releaseAt - (long long)at(n.start)) / sr, VIOLIN_TECHNIQUE);
++                                    double(releaseAt - (long long)at(n.start)) / sr, noteTechnique);
+         bool lifted = last && since > stopAt;
+-        double env = bowEnvelope(n.art, s, STYLE[p[0].art].att, n.vel, age, since, stopAt, lifted, VIOLIN_TECHNIQUE);
++        double env = bowEnvelope(n.art, s, STYLE[p[0].art].att, n.vel, age, since, stopAt, lifted, noteTechnique);
+         double accent = accentShape(s, since), swell = phraseSwell(dur, since), dip = fingerChange(slurred, since);
+         double rock = 1 + std::clamp(0.017 * bend, -0.25, 0.25);   // the vibrating finger rocks
+-        double speed = rock * (0.03 + 0.17 * level) * env * accent * swell * dip * (1 + 3 * drift);
+-        speed *= bowReversal(n.art, since, VIOLIN_TECHNIQUE);
+-        // bow force as a share of Schelleng's maximum for this speed and position; it lifts with the bow
+-        double beta = (s.beta > 0 ? s.beta : 0.1 + 0.16 * k[5]) * (1 + std::clamp(4 * drift, -0.12, 0.12));
+-        double force = pluck ? 0 : (FORCE_LO + 0.6 * k[4]) * s.press * (0.03 + 0.17 * level) / (0.85 * beta)
+-                       * env * (1 + 0.5 * s.accent * std::exp(-since / 0.03))
++        double speed = rock * (0.03 + 0.17 * level) * env * accent * swell * dip * (1 + 3 * drift)
++                     * bowSpeedVariation;
++        speed *= bowReversal(n.art, since, noteTechnique);
++        // Bow force is compensated against the current speed and contact point.
++        // The small per-note pressure change is intentional performance variation.
++        double beta = (s.beta > 0 ? s.beta : 0.1 + 0.16 * k[5] + bowPositionVariation)
++                    * stringProfile.bowPosition * (1 + std::clamp(4 * drift, -0.12, 0.12));
++        double force = pluck ? 0 : (FORCE_LO + 0.6 * k[4]) * s.press * stringProfile.bowPressure
++                       * (0.03 + 0.17 * level) / (0.85 * beta)
++                       * env * (1 + 0.5 * s.accent * std::exp(-since / 0.03)) * bowForceVariation
+                        * std::pow(std::min(1.0, 600 / f), HIGH_EASE);
+         double bite = slurred ? 0.3 * std::exp(-since / 0.01) : (0.5 + s.accent) * std::exp(-age / 0.02);
+         // Clean up to the middle of the Bow pressure knob; above it the bow digs in and grinds.
+@@ -271,17 +362,16 @@
+         double grain = hiss * (0.004 + 0.2 * grit) * std::min(s.noise, 1.5) * (1 + bite);
+         force *= 1 + 0.5 * grit * grit;
+         if (lifted) { double c = std::min(1.0, env / 0.3); force *= c * c; }   // lift cleanly, no chatter
+-        strings[which].grip.v0 = 0.18 - 0.145 * grit;
++        strings[which].grip.v0 = (0.18 * stringProfile.rosin) - 0.145 * grit;
+         // The wound G and D strings lose upper partial energy faster than the thin A/E strings.
+         // Keep the feedback loss register-aware, but avoid making the lower strings unnaturally dull.
+         double stringRegister = std::clamp((n.midi - 55.0) / 38.0, 0.0, 1.0);
+-        double pole = std::clamp(0.52 - 0.11 * k[6] - 0.10 * level
+-                                 + (n.midi < 62 ? 0.08 : n.midi < 69 ? 0.04 : n.midi < 76 ? 0.0 : -0.04),
++        double pole = std::clamp(0.52 - 0.11 * k[6] - 0.10 * level + stringProfile.loopLoss,
+                                  0.22, 0.68);
+         double o = 2 * PI * f / sr;
+         loop = sr / f - std::atan2(pole * std::sin(o), 1 - pole * std::cos(o)) / o;
+-        double hit = pluck ? pluckExcitation(n.art, n.vel, since * sr, loop, soft, VIOLIN_TECHNIQUE) : 0;
+-        double ring = pluck ? pluckRing(n.art, f, VIOLIN_TECHNIQUE) : s.ring;
++        double hit = pluck ? pluckExcitation(n.art, n.vel, since * sr, loop, soft, noteTechnique) : 0;
++        double ring = pluck ? pluckRing(n.art, f, noteTechnique) : s.ring;
+         double y = strings[which].run(loop, beta, pole, pluck || lifted ? ring : 0.97, speed, force, grain, hit);
+         if (ringing) y += strings[1 - which].run(ringLoop, beta, pole, 0.975, 0, 0, 0, 0);
+ 
+@@ -290,12 +380,17 @@
+         // A second, gentle radiation-side roll-off prevents low-string partials from
+         // retaining the raw bridge-wave edge. It rises smoothly through G, D, A and E.
+         double cut = std::min((5600.0 + 1800.0 * stringRegister
+-                              + 1800.0 * k[6] * (0.25 + 0.75 * level)) * s.bright, 16000.0);
++                              + 1800.0 * k[6] * (0.25 + 0.75 * level))
++                              * stringProfile.spectralCut * s.bright, 16000.0);
+         double c = std::exp(-2 * PI * cut / sr);
+         tone = (1 - c) * y + c * tone;
+         low += 0.11 * (tone - low);
+         y = n.art == PONTICELLO ? 1.6 * (tone - 0.7 * low) : tone;
+-        if (!pluck) y += (white - hiss) * speed * (0.001 + 0.008 * grit * grit);   // bow "air"
++        if (!pluck) {
++            const double slipTexture = strings[which].grip.slipping ? 1.0 : 0.38;
++            y += (white - hiss) * speed * (0.0015 + 0.009 * grit * grit)
++               * s.noise * slipTexture * textureVariation; // friction-dependent bow / rosin texture
++        }
+         y *= (0.35 + 0.65 * express) * (0.2 + 0.8 * k[1]) * (pluck ? 1.4 : 1.0) * std::min(1.0, double(total - t) / (0.03 * sr));
+         pan += (n.pan - pan) * 0.002;
+         double angle = std::clamp(pan / 128.0, 0.0, 1.0) * PI / 2;
+--- /mnt/data/wspo_baseline/app/src/main/java/com/waltzeria/wspo/MainActivity.kt	2026-12-31 19:39:31.000000000 +0000
++++ app/src/main/java/com/waltzeria/wspo/MainActivity.kt	2027-01-01 12:17:21.470418060 +0000
+@@ -966,8 +966,7 @@
+                 Arranger(Modifier.weight(if (editing == null) 1f else 1.001f - split))
+                 if (editing != null) {
+                     RollHandle(area)
+-                    Editor(Modifier.weight(if (lane == 3) split * 0.4f else split))
+-                    if (lane == 3) ArticulationPanel(Modifier.weight(split * 0.6f))
++                    Editor(Modifier.weight(split))
+                 }
+             }
+             if (showRack && !floating) Rack(Modifier.width(270.dp).fillMaxHeight())
+@@ -993,10 +992,9 @@
+             Chip("Snap " + mapOf(1 to "1/16", 2 to "1/8", 4 to "1/4", 16 to "bar")[snap]) {
+                 snap = when (snap) { 1 -> 2; 2 -> 4; 4 -> 16; else -> 1 }
+             }
+-            listOf("Velocity", "Pan", "Articulation", "Expression").forEachIndexed { i, t ->
+-                Chip(t, lane == i + 1) {
+-                    lane = if (lane == i + 1) 0 else i + 1
+-                    if (lane == 3 && split < 0.85f) split = 0.85f
++            listOf("Velocity" to 1, "Pan" to 2, "Expression" to 4).forEach { (label, value) ->
++                Chip(label, lane == value) {
++                    lane = if (lane == value) 0 else value
+                 }
+             }
+             Chip("Pitch", pitchTool > 0) {
+@@ -1215,11 +1213,33 @@
+ 
+     @Composable
+     private fun SelectionBar(modifier: Modifier) {
++        var articulationMenu by remember { mutableStateOf(false) }
++        val selectedArts = selected.map { it.art }.distinct()
++        val articulationLabel = when {
++            selectedArts.size > 1 -> "Articulation: Mixed ▾"
++            selectedArts.single() < 0 -> "Articulation: Smart ▾"
++            else -> "Articulation: ${ARTS[selectedArts.first()]} ▾"
++        }
+         Row(
+             modifier.padding(4.dp).background(Panel, RoundedCornerShape(8.dp))
+                 .border(1.dp, Cerulean, RoundedCornerShape(8.dp)).padding(4.dp),
+-            Arrangement.spacedBy(4.dp)
++            Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically
+         ) {
++            Box {
++                Chip(articulationLabel) { articulationMenu = true }
++                DropdownMenu(expanded = articulationMenu, onDismissRequest = { articulationMenu = false }) {
++                    ARTS.indices.forEach { art ->
++                        DropdownMenuItem(
++                            text = { Text(ARTS[art], color = if (selectedArts.size == 1 && selectedArts.first() == (if (art == 15) -1 else art)) Cerulean else Color.White) },
++                            onClick = {
++                                val value = if (art == 15) -1 else art
++                                transform { it.copy(art = value) }
++                                articulationMenu = false
++                            }
++                        )
++                    }
++                }
++            }
+             Chip("Copy") {
+                 clipboard = notes.filter { it in selected }
+                 selected = setOf()
+@@ -1351,7 +1371,7 @@
+                 }
+             }
+             if (pitchTool > 0) PitchBar(Modifier.align(Alignment.TopCenter))
+-            else if (selected.isNotEmpty() && box == null) SelectionBar(
++            if (selected.isNotEmpty() && box == null) SelectionBar(
+                 Modifier.align(Alignment.BottomCenter).padding(bottom = if (valueLane) VEL else 0.dp))
+         }
+     }
+@@ -1495,45 +1515,4 @@
+         }
+     }
+ 
+-    // One articulation per note: once one is chosen the others lock until it is cleared.
+-    private fun assign(n: Note, a: Int) {
+-        val i = notes.indexOf(n)
+-        if (i < 0) return
+-        snapshot()
+-        val updated = n.copy(art = if (a == 15 || n.art == a) -1 else a)
+-        notes[i] = updated
+-        if (n in selected) selected = selected - n + updated
+-        save()
+-    }
+-
+-    @Composable
+-    private fun ArticulationPanel(modifier: Modifier) {
+-        val ordered = notes.sortedWith(compareBy<Note> { it.start }.thenByDescending { it.midi })
+-        Row(modifier.fillMaxWidth().background(Panel).verticalScroll(rememberScrollState())) {
+-            Column(Modifier.width(110.dp)) {
+-                Box(Modifier.height(34.dp))
+-                ARTS.forEach {
+-                    Box(Modifier.height(34.dp).padding(start = 8.dp), Alignment.CenterStart) { Text(it, fontSize = 12.sp) }
+-                }
+-            }
+-            LazyRow(Modifier.weight(1f)) {
+-                items(ordered) { n ->
+-                    Column(Modifier.width(48.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+-                        Box(Modifier.height(34.dp), Alignment.Center) {
+-                            Text(name(n.midi) + "\n" + position(n.start), color = Ice, fontSize = 9.sp, lineHeight = 11.sp)
+-                        }
+-                        ARTS.indices.forEach { a ->
+-                            val on = (if (n.art < 0) 15 else n.art) == a
+-                            val free = true
+-                            Box(Modifier.size(48.dp, 34.dp).clickable(enabled = free) { assign(n, a) }, Alignment.Center) {
+-                                Box(Modifier.size(20.dp).clip(CircleShape)
+-                                    .background(if (on) Cerulean else Color.Transparent)
+-                                    .border(2.dp, if (free) Cerulean else Line, CircleShape))
+-                            }
+-                        }
+-                    }
+-                }
+-            }
+-        }
+-    }
+ }
+--- /mnt/data/wspo_baseline/app/src/test/cpp/test.cpp	2027-01-01 06:47:19.000000000 +0000
++++ app/src/test/cpp/test.cpp	2027-01-01 12:13:08.195715737 +0000
+@@ -44,6 +44,18 @@
+     assert(rms(render({69, 0, 4, 90, 0, 0, 0}, 0)) > rms(render({69, 0, 4, 90, 0, 0, 0}, 1)) * 1.3);
+     const int two[] = {69,0,4,90,1,64,0, 71,4,4,90,1,64,0};
+     assert(wspo::slurs(two, 14, 120)[1] == 0);
++    // Pure slurred legato should not inherit an audible portamento. Deliberate
++    // portamento remains available and its randomized duration is bounded to +/-10%.
++    assert(std::abs(wspo::legatoTransitionTime(7, 0.0f, 0.9) - 0.003) < 1e-9);
++    assert(wspo::violinStringIndex(55) == 0 && wspo::violinStringIndex(62) == 1);
++    assert(wspo::violinStringIndex(69) == 2 && wspo::violinStringIndex(76) == 3);
++    const double glideLo = wspo::legatoTransitionTime(7, 0.5f, 0.9);
++    const double glideHi = wspo::legatoTransitionTime(7, 0.5f, 1.1);
++    assert(glideHi > glideLo && glideLo > 0.02 && glideHi < 0.2);
++    std::vector<int> slurred = {55,0,8,90,1,64,0, 59,8,8,92,1,64,0, 62,16,8,94,1,64,0};
++    auto connected = render(slurred, 0);
++    assert(rms(connected) > 0.001);
++    for (float x : connected) assert(std::isfinite(x) && std::fabs(x) < .999);
+     size_t got = 0; double late = 0;   // a held key must keep sounding, then end on release
+     wspo::hold(69, 90, 0, sr, k, [&](std::vector<float>& b) {
+         got += b.size() / 2;

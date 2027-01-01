@@ -15,3 +15,7 @@
 ## Limits
 
 The renderer still calls the violin directly; a second instrument needs an instrument interface. Articulation behavior is currently bowed-string focused. String selection is a deterministic default fingering, not a full alternate-fingering solver. Android packaging and physical-device audio still require a local Android SDK/NDK build.
+
+## Live engine and WIE
+engine/instrument.h defines Instrument, Resonator and Sink; the renderer and live engine reach the violin only through it.
+engine/realtime.h plays keys through Oboe: up to 8 voice threads, about 11 ms synthesised ahead, mixed into one body and room in the audio callback. Song playback is still rendered first.

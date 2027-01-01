@@ -1,5 +1,5 @@
 #include <jni.h>
-#include "engine/renderer.h"
+#include "engine/realtime.h"
 #include <algorithm>
 extern "C" JNIEXPORT jbyteArray JNICALL
 Java_com_waltzeria_wspo_MainActivity_renderWav(JNIEnv* env, jobject, jintArray notes, jint bpm, jint sr,
@@ -33,20 +33,23 @@ Java_com_waltzeria_wspo_MainActivity_slurs(JNIEnv* env, jobject, jintArray notes
     if (out) env->SetIntArrayRegion(out, 0, jsize(from.size()), from.data());
     return out;
 }
-// A held key: blocks of 16-bit stereo go to Voice.write(), which returns 0 hold, 1 released, 2 stop.
-extern "C" JNIEXPORT void JNICALL
-Java_com_waltzeria_wspo_MainActivity_hold(JNIEnv* env, jobject, jint midi, jint vel, jint art, jint sr,
-                                          jfloatArray knobs, jobject voice) {
+// Live playing (Oboe)
+static wspo::Engine live;
+extern "C" JNIEXPORT jint JNICALL
+Java_com_waltzeria_wspo_MainActivity_noteOn(JNIEnv* env, jobject, jint midi, jint vel, jint art, jfloatArray knobs) {
     float k[10] = {};
     env->GetFloatArrayRegion(knobs, 0, 10, k);
-    jmethodID write = env->GetMethodID(env->GetObjectClass(voice), "write", "([B)I");
-    if (!write) return;
-    jbyteArray pcm = env->NewByteArray(4096);
-    std::vector<int16_t> s(2048);
-    wspo::hold(midi, vel, art, sr, k, [&](std::vector<float>& block) {
-        for (size_t i = 0; i < s.size(); ++i) s[i] = int16_t(std::clamp(block[i], -1.f, 1.f) * 32767);
-        env->SetByteArrayRegion(pcm, 0, 4096, reinterpret_cast<const jbyte*>(s.data()));
-        int state = env->CallIntMethod(voice, write, pcm);
-        return env->ExceptionCheck() ? 2 : state;
-    });
+    return live.noteOn(midi, vel, art, k);
 }
+extern "C" JNIEXPORT void JNICALL
+Java_com_waltzeria_wspo_MainActivity_noteOff(JNIEnv*, jobject, jint voice) { live.noteOff(voice); }
+extern "C" JNIEXPORT void JNICALL
+Java_com_waltzeria_wspo_MainActivity_noteExpression(JNIEnv*, jobject, jint voice, jfloat x) { live.expression(voice, x); }
+extern "C" JNIEXPORT void JNICALL
+Java_com_waltzeria_wspo_MainActivity_controls(JNIEnv* env, jobject, jfloatArray knobs) {
+    float k[10] = {};
+    env->GetFloatArrayRegion(knobs, 0, 10, k);
+    live.controls(k);
+}
+extern "C" JNIEXPORT void JNICALL
+Java_com_waltzeria_wspo_MainActivity_stopLive(JNIEnv*, jobject) { live.stop(); }

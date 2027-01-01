@@ -1,15 +1,15 @@
 // The synthesis engine: plays instrument voices into the shared room, offline or block by block.
 #pragma once
-#include "../instruments/violin.h"
+#include "instrument.h"
 #include "../reverb.h"
 namespace wspo {
 // Output path of a held key: blocks go through body and room to the sink (0 hold, 1 released, 2 stop).
-struct Live {
+struct Live : Sink {
     Body body; acoustics::Reverb room; std::function<int(std::vector<float>&)> sink;
     std::vector<float> block; int state = 0;
     Live(int sr, int space, float amount, std::function<int(std::vector<float>&)> out)
         : body(sr), room(sr, space, amount), sink(std::move(out)) {}
-    int push(float l, float r) {
+    int push(float l, float r) override {
         block.push_back(l); block.push_back(r);
         if (block.size() == 2048) { body.process(block); room.process(block); limit(block); state = sink(block); block.clear(); }
         return state;
@@ -20,8 +20,7 @@ inline void hold(int midi, int vel, int art, int sr, const float* k, std::functi
     std::vector<N> n = {{midi, 0, 1 << 22, vel, art, 64, 0}};
     resolve(n, 120);
     Live live(sr, int(k[9]), k[8], std::move(sink));
-    std::vector<float> none;
-    phrase(none, sr, n, 120, k, nullptr, 0, &live);
+    instrument().perform(sr, n, k, live);
 }
 
 // data: {midi, startStep, lengthSteps, velocity, articulation, pan, track}*
@@ -40,8 +39,8 @@ inline std::vector<uint8_t> renderWav(const int* d, int count, int bpm, int sr, 
     int space = int(k[9]);
     size_t frames = size_t((long long)end * sr * 15 / bpm) + size_t(sr * (acoustics::space(space).rt60 * 0.8 + 0.7));
     std::vector<float> mix(frames * 2, 0.f);
-    for (auto& p : phrases) phrase(mix, sr, p, bpm, k, curve, curveCount);
-    Body(sr).process(mix);
+    for (auto& p : phrases) instrument().render(mix, sr, p, bpm, k, curve, curveCount);
+    instrument().resonator(sr)->process(mix);
     acoustics::reverb(mix, sr, space, k[8]);
     limit(mix);
     uint32_t data = uint32_t(frames * 4);

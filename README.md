@@ -34,7 +34,7 @@ Bowed-string waveguide with rosin noise during slip, bow-speed and pitch drift, 
 Each note shows its pitch line. Turn on Pitch, then Draw (freehand) or Points (tap adds, drag moves, hold deletes; smooth automatic curve handles). Reset restores the generated line. The Expression tab draws bow dynamics over time. Reverb (Room, Concert Hall, Cathedral) is always on and shared by all tracks. Audio is rendered before playback, so changes apply on the next Play.
 
 ## Not yet implemented
-Real-time (Oboe) engine, trained AI models, instruments other than violin, manual Bezier handles, MIDI export.
+trained AI models, instruments other than violin, manual Bezier handles, MIDI export.
 
 ## Reference data
 The body balance is fitted to harmonic measurements of solo violin notes from VSCO 2 Community Edition (CC0). No recorded audio is in the app.

@@ -23,6 +23,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.PointerInputScope
 import androidx.compose.ui.geometry.Rect
 import kotlin.math.*
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -358,7 +359,7 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    override fun onStop() { preview?.release(); preview = null; halt(); save(); super.onStop() }
+    override fun onStop() { stopLive(); preview?.release(); preview = null; halt(); save(); super.onStop() }
 
     private fun render(done: (ByteArray) -> Unit) {
         val live = clips.filter { it.track !in silent }.sortedBy { it.start }
@@ -1141,7 +1142,7 @@ class MainActivity : ComponentActivity() {
             Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), Arrangement.spacedBy(8.dp)) {
                 Chip("☰ Files") { halt(); stamp++; home = true }
                 Chip("Violin", showRack) { showRack = !showRack }
-                Chip("Keys", showKeys) { showKeys = !showKeys }
+                Chip("Keys", showKeys) { showKeys = !showKeys; if (!showKeys) stopLive() }
                 Chip("↶ Undo", enabled = undo.isNotEmpty()) { history(undo, redo) }
                 Chip("↷ Redo", enabled = redo.isNotEmpty()) { history(redo, undo) }
             }
@@ -1376,34 +1377,13 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private class Voice(val track: AudioTrack) {
-        @Volatile var released = false
-        fun write(pcm: ByteArray): Int { // the engine calls this for every block while the key is down
-            if (track.write(pcm, 0, pcm.size) < 0) return 2
-            return if (released) 1 else 0
-        }
-    }
-
-    private external fun hold(midi: Int, vel: Int, art: Int, sr: Int, knobs: FloatArray, voice: Voice)
-
-    private fun press(midi: Int, vel: Int): Voice {
-        val track = newTrack()
-        val voice = Voice(track)
-        val art = brush
-        val sound = knobs.toFloatArray() + space.toFloat()
-        thread {
-            runCatching {
-                track.play()
-                hold(midi, vel, art, SR, sound, voice)
-                track.stop()
-                Thread.sleep(300)
-            }
-            track.release()
-        }
-        return voice
-    }
-
-    private fun release(voice: Voice) { voice.released = true }
+    // Live playing is native (Oboe): keys answer at once and follow the finger and rack while sounding.
+    private external fun noteOn(midi: Int, vel: Int, art: Int, knobs: FloatArray): Int
+    private external fun noteOff(voice: Int)
+    private external fun noteExpression(voice: Int, value: Float)
+    private external fun controls(knobs: FloatArray)
+    private external fun stopLive()
+    private fun liveKnobs() = knobs.toFloatArray() + space.toFloat()
 
     @Composable
     private fun Keyboard() {
@@ -1422,12 +1402,22 @@ class MainActivity : ComponentActivity() {
                         else if (isBlack(m)) Black else Color(0xFFD9DEE4))
                         .border(1.dp, Line)
                         .pointerInput(Unit) {
-                            if (can) detectTapGestures(onPress = { at -> // lower on the key = stronger
+                            if (can) awaitEachGesture {
+                                val first = awaitFirstDown()
                                 down = true
-                                val voice = press(m, (40 + 87 * at.y / size.height).toInt().coerceIn(40, 127))
-                                // finally: closing the keyboard must not leave a note ringing forever
-                                try { tryAwaitRelease() } finally { release(voice); down = false }
-                            })
+                                // lower on the key = stronger; then slide down to swell, up to fade
+                                val voice = noteOn(m, (40 + 87 * first.position.y / size.height).toInt().coerceIn(40, 127),
+                                    brush, liveKnobs())
+                                try {
+                                    while (true) {
+                                        val change = awaitPointerEvent(PointerEventPass.Final).changes
+                                            .firstOrNull { it.id == first.id } ?: break
+                                        if (!change.pressed || change.isConsumed) break
+                                        val slide = (change.position.y - first.position.y) / size.height
+                                        if (abs(slide) > 0.05f) noteExpression(voice, (1f + slide).coerceIn(0.15f, 1.3f))
+                                    }
+                                } finally { noteOff(voice); down = false }
+                            }
                         }, Alignment.BottomCenter) {
                         if (m % 12 == 0) Text(name(m), color = Color.DarkGray, fontSize = 10.sp)
                     }
@@ -1463,6 +1453,7 @@ class MainActivity : ComponentActivity() {
                 detectDragGestures(onDragEnd = { save() }) { change, d -> // drag up or right to raise
                     change.consume()
                     knobs[i] = (knobs[i] + (d.x - d.y) / 180.dp.toPx()).coerceIn(0f, 1f)
+                    controls(liveKnobs())
                 }
             }) {
                 val ring = Stroke(5.dp.toPx())
@@ -1508,7 +1499,7 @@ class MainActivity : ComponentActivity() {
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     listOf("Room", "Hall", "Cathedral").forEachIndexed { i, label ->
-                        Chip(label, space == i) { space = i; save() }
+                        Chip(label, space == i) { space = i; controls(liveKnobs()); save() }
                     }
                 }
             }
