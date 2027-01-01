@@ -1,0 +1,136 @@
+// BOWED STRINGS: articulation family for violin, viola, cello and double bass.
+// Owns HOW a bowed string is played: articulation list, Smart choice, slurs, bow gestures and intonation.
+// An instrument supplies WHAT it sounds like: its Style table (one row per articulation) and its Technique
+// values, so the same technique differs between instruments (a cello spiccato is slower and heavier).
+// Implemented: sustain, legato, vibrato, staccato, spiccato, detache, marcato, pizzicato, con sordino,
+// tremolo, trills, runs, col legno, sul ponticello, sul tasto, Smart.
+// Planned: grace notes, harmonics, portato, double stops.
+#pragma once
+#include "../engine/dsp.h"
+#include "../engine/note.h"
+namespace wspo {
+enum Art { SUSTAIN, LEGATO, VIBRATO, STACCATO, SPICCATO, DETACHE, MARCATO, PIZZICATO,
+           SORDINO, TREMOLO, TRILL, RUNS, COLLEGNO, PONTICELLO, TASTO, SMART };
+// att/rel seconds, hold = bowed share of the note, beta = bow position (0 = player setting).
+struct Style { double att, rel, hold, accent, vib, beta, press, bright, noise, ring; };
+// Values every bowed instrument must set for itself.
+struct Technique {
+    double spiccatoContact, heldStaccato, tremoloHz, trillHz, pizzPoint, colLegnoPoint, pluckLevel, pizzDecay, lowestHz;
+};
+inline bool isPlucked(int art) { return art == PIZZICATO || art == COLLEGNO; }
+inline bool crossesString(int semitones, float portamento) { return semitones > 5 && portamento < 0.7f; }
+inline int trillOffset(int art, double since, const Technique& t) {
+    return art == TRILL && std::fmod(since * t.trillHz, 1.0) > 0.5 ? 2 : 0;
+}
+inline double glideTime(int art, float portamento) {
+    return art == TRILL || art == RUNS ? 0.004 : 0.0025 + 0.12 * portamento * portamento * portamento;
+}
+inline double bowStopTime(int art, const Style& s, double dur, bool held, bool released, double releasedAt,
+                          const Technique& t) {
+    return art == SPICCATO ? t.spiccatoContact : !held ? dur * s.hold : art == STACCATO ? t.heldStaccato
+           : released ? releasedAt : 1e9;
+}
+inline double bowEnvelope(int art, const Style& s, double attack, int vel, double age, double since,
+                          double stopAt, bool lifted, const Technique& t) {
+    double env = std::min(1.0, age / (attack * (1 + std::max(0.0, (75.0 - vel) / 25))));
+    env = env * env * (3 - 2 * env);
+    if (lifted) env *= std::max(0.0, 1 - (since - stopAt) / s.rel);
+    if (art == SPICCATO) env = since < t.spiccatoContact ? std::sin(PI * since / t.spiccatoContact) : 0;  // one bounce
+    return env;
+}
+inline double accentShape(const Style& s, double since) { return 1 + s.accent * std::exp(-since / 0.045); }
+inline double phraseSwell(double dur, double since) {
+    return dur > 0.6 ? 1 + 0.18 * std::sin(PI * std::min(1.0, since / dur)) : 1;
+}
+inline double fingerChange(bool slurred, double since) {
+    double change = (since - 0.012) / 0.016;
+    return slurred ? 1 - 0.22 * std::exp(-change * change) : 1;
+}
+inline double bowReversal(int art, double since, const Technique& t) {   // tremolo
+    return art == TREMOLO ? std::tanh(3 * std::sin(2 * PI * t.tremoloHz * since + 0.4)) : 1.0;
+}
+inline double pluckExcitation(int art, int vel, double sample, double period, double& soft, const Technique& t) {
+    if (sample >= period) return 0;
+    double point = art == PIZZICATO ? t.pizzPoint : t.colLegnoPoint;   // a released displacement, not noise
+    soft += ((sample < point * period ? 1 - point : -point) - soft) * (art == PIZZICATO ? 0.2 + 0.3 * vel / 127.0 : 0.7);
+    return soft * t.pluckLevel * vel / 127.0;
+}
+inline double pluckRing(int art, double f, const Technique& t) {
+    double decay = std::clamp(t.pizzDecay * std::sqrt(t.lowestHz / f), 0.35, t.pizzDecay) * (art == COLLEGNO ? 0.4 : 1.0);
+    return std::pow(10.0, -3.0 / (f * decay));
+}
+// Smart picks from length, velocity, tempo and whether neighbours connect.
+inline void resolve(std::vector<N>& v, int bpm) {
+    const std::vector<N> src = v;
+    for (auto& n : v) {
+        if (n.art < 0 || n.art > SMART) n.art = SMART;   // unassigned notes are Smart
+        if (n.art != SMART) continue;
+        bool before = false, after = false;
+        for (auto& o : src) if (o.track == n.track) {
+            if (o.start < n.start && o.start + o.len >= n.start) before = true;
+            if (o.start > n.start && o.start <= n.start + n.len) after = true;
+        }
+        if (n.len <= 1 && (before || after)) n.art = bpm >= 90 ? RUNS : DETACHE;
+        else if (n.len <= 2 && !after) n.art = n.vel >= 105 ? SPICCATO : STACCATO;
+        else if (n.vel >= 112) n.art = MARCATO;
+        else if (before) n.art = LEGATO;
+        else n.art = n.len >= 8 ? VIBRATO : DETACHE;
+    }
+}
+
+// Deterministic "player" intonation as (position 0..1, cents) points: approach, drift and vibrato.
+inline std::vector<float> autoBend(const Style* styles, int midi, int start, int len, int art, int bpm, float depth, float rate) {
+    if (art == PIZZICATO || art == COLLEGNO) return {0, 0, 1, 0};
+    double secs = len * 15.0 / bpm, sec = 0.17, sign = 1, drift = 0;
+    Noise r{uint32_t(midi * 1009 + start * 7919 + 17)}; r(); r();
+    std::vector<float> p = {0.f, art == LEGATO || art == RUNS ? -2.f : float(-9 + 5 * r())};
+    auto add = [&](double at, double cents) {
+        double t = at / secs;
+        if (t > p[p.size() - 2] + 0.005 && t < 0.97) { p.push_back(float(t)); p.push_back(float(cents)); }
+    };
+    add(0.09, 2.5 * r());
+    double amp = 55 * depth * (art >= 0 && art < SMART ? styles[art].vib : 0.6);
+    bool vib = amp > 0.5 && secs > 0.35;
+    while (sec < secs - 0.05) {
+        drift = 0.7 * drift + 2.5 * r();
+        double grow = std::clamp((sec - 0.12) / 0.45, 0.0, 1.0);
+        add(sec, drift + (vib ? amp * grow * (sign * (1 + 0.15 * r()) - 0.12) : 0));
+        sec += vib ? 0.5 / (4.4 + 2.4 * rate) * (1 + 0.08 * r()) : 0.22;
+        sign = -sign;
+    }
+    p.push_back(1.f); p.push_back(float(drift * 0.5));
+    return p;
+}
+// Sorts, resolves Smart and chains slurred notes.
+inline std::vector<std::vector<N>> group(std::vector<N>& notes, int bpm) {
+    std::stable_sort(notes.begin(), notes.end(), [](const N& a, const N& b) { return a.start < b.start; });
+    resolve(notes, bpm);
+    std::vector<std::vector<N>> phrases;
+    for (auto& n : notes) {
+        bool joined = false;
+        bool slur = n.art == LEGATO || n.art == RUNS, overlapSlur = n.art == SUSTAIN || n.art == VIBRATO;
+        if (slur || overlapSlur) for (auto& p : phrases) {
+            N& l = p.back();
+            if (l.track == n.track && l.start < n.start && l.start + l.len >= n.start + (slur ? 0 : 1)
+                && l.art != PIZZICATO && l.art != COLLEGNO) {
+                l.len = n.start - l.start; p.push_back(n); joined = true; break;
+            }
+        }
+        if (!joined) phrases.push_back({n});
+    }
+    return phrases;
+}
+// For each note, the index of the note it is slurred from, or -1.
+inline std::vector<int> slurs(const int* d, int count, int bpm) {
+    std::vector<N> notes;
+    for (int i = 0; i + 6 < count; i += 7) {
+        notes.push_back({d[i], d[i+1], d[i+2], d[i+3], d[i+4], d[i+5], d[i+6]});
+        notes.back().id = i / 7;
+    }
+    size_t n = notes.size();
+    std::vector<int> out(2 * n, -1);   // slur sources, then resolved articulations
+    for (auto& p : group(notes, bpm)) for (size_t i = 1; i < p.size(); ++i) out[p[i].id] = p[i - 1].id;
+    for (auto& m : notes) out[n + m.id] = m.art;
+    return out;
+}
+}

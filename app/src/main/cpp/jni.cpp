@@ -1,5 +1,5 @@
 #include <jni.h>
-#include "violin.h"
+#include "engine/renderer.h"
 #include <algorithm>
 extern "C" JNIEXPORT jbyteArray JNICALL
 Java_com_waltzeria_wspo_MainActivity_renderWav(JNIEnv* env, jobject, jintArray notes, jint bpm, jint sr,
