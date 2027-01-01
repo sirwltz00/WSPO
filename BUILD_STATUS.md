@@ -1,3 +1,3 @@
-# Build status (0.10)
-Passed here: C++ host test (G3-E7 within 2 cents, stability, pitch line, expression, held note over 20 s); Kotlin type check with desktop Compose libraries and stand-ins.
-**Not run:** NDK/Gradle build, device test (including held-key latency), listening test.
+# Build status (smoother bow)
+Passed here: C++ host test and stability scan at default bow pressure. Sustain clarity (periodic vs noise, six notes): 22.5 dB before, 24.8 dB now, recorded violin 21.8 dB. Only violin.h changed.
+**Not run:** NDK/Gradle build, device test, listening test.

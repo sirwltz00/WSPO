@@ -38,7 +38,7 @@ enum Art { SUSTAIN, LEGATO, VIBRATO, STACCATO, SPICCATO, DETACHE, MARCATO, PIZZI
 struct Style { double att, rel, hold, accent, vib, beta, press, bright, noise, ring; };
 const Style STYLE[15] = {
     {.07,.12,1,0,.6,0,1,1,1,.95},      {.05,.1,1,0,.8,0,1,1,.8,.95},
-    {.09,.14,1,0,2,0,1,1,1,.95},       {.012,.04,.42,.5,0,0,1.15,1.1,1.5,.97},
+    {.09,.14,1,0,1.3,0,1,1,1,.95},       {.012,.04,.42,.5,0,0,1.15,1.1,1.5,.97},
     {.004,.02,.16,.9,0,0,1,1.2,3,.99}, {.025,.06,.85,.25,.4,0,1,1,1.2,.95},
     {.008,.08,.75,1,.9,0,1.3,1.15,2,.95}, {.001,.02,0,0,0,0,1,.7,0,.994},
     {.1,.16,1,0,.7,0,.9,.22,.6,.95},   {.03,.08,1,.2,0,0,1.1,1,2.5,.95},
@@ -46,7 +46,7 @@ const Style STYLE[15] = {
     {.001,.02,0,0,0,0,1,1.2,0,.96},    {.06,.1,1,0,.5,.07,1.35,2,3,.95},
     {.09,.14,1,0,.7,.28,.75,.3,.6,.95}};
 
-constexpr double BODY_GAIN = 0.5, SLIP_V0 = 0.04, FORCE_LO = 0.05, HIGH_EASE = 0.9;
+constexpr double BODY_GAIN = 0.68, FORCE_LO = 0.05, HIGH_EASE = 0.9;
 struct N { int midi, start, len, vel, art, pan, track; const float* bend = nullptr; int points = 0; int id = 0; };
 
 // Smart picks from length, velocity, tempo and whether neighbours connect.
@@ -89,7 +89,7 @@ inline std::vector<float> autoBend(int midi, int start, int len, int art, int bp
         drift = 0.7 * drift + 2.5 * r();
         double grow = std::clamp((sec - 0.12) / 0.45, 0.0, 1.0);
         add(sec, drift + (vib ? amp * grow * (sign * (1 + 0.15 * r()) - 0.12) : 0));
-        sec += vib ? 0.5 / (4.6 + 2.4 * rate) * (1 + 0.08 * r()) : 0.22;
+        sec += vib ? 0.5 / (4.4 + 2.4 * rate) * (1 + 0.08 * r()) : 0.22;
         sign = -sign;
     }
     p.push_back(1.f); p.push_back(float(drift * 0.5));
@@ -112,22 +112,39 @@ inline double curveAt(const float* p, int n, double t) {
 }
 // Violin body: a direct path plus air, wood and bridge resonances; the channels differ slightly.
 inline std::vector<Mode> bodyModes(int ch, double r) {
-        std::vector<Mode> modes = {{278,9,2.6,r}, {405,12,1,r}, {462,13,2,r}, {552,14,2,r}, {700,9,1.1,r}, {860,10,.8,r}};
+        std::vector<Mode> modes = {{278,20,2.6,r}, {405,28,1,r}, {462,30,2,r}, {552,32,2,r}, {700,24,1.1,r}, {860,26,.8,r}};
         Noise random{12345}, side{uint32_t(99 + ch)};
-        for (double f = 980; f < 12000; f *= 1.082) {
+        for (double f = 980; f < 12000; f *= 1.06) {
             double hill = std::log2(f / 2700) / 0.7, hollow = std::log2(f / 1350) / 0.25;
             double gain = (0.08 + 0.16 * std::exp(-hill * hill)) * (1 - 0.4 * std::exp(-hollow * hollow))
                           * (f > 6500 ? std::pow(6500 / f, 1.6) : 1.0) * std::pow(10.0, 0.22 * random());
             double sign = 1;
-            double freq = f * (1 + 0.03 * random() + 0.007 * side()), q = 11 + 5 * random();
+            double freq = f * (1 + 0.03 * random() + 0.007 * side()), q = 28 + 14 * random();
             modes.push_back(Mode(freq, q, sign * gain, r));
         }
         return modes;
 }
+// Half-octave equaliser from 220 Hz, fitted to the harmonics of recorded solo violin notes.
+constexpr double EQ_DB[24] = {-14.9,-1.2,11.2,-15.9,-8.9,13.6,-0.5,-3.9,2.3,1.8,-2.2,-3.4,0.1,-1.3,1.2,1.2,-1.6,2.3,0.4,-4.1,-4.1,-6.1,-9.9,-10.7};
+struct Peak {
+    double b0, b1, b2, a2, x1 = 0, x2 = 0, y1 = 0, y2 = 0;
+    Peak(double f, double db, double sr) {
+        double A = std::pow(10, db / 40), w = 2 * PI * f / sr, al = std::sin(w) / 8, a0 = 1 + al / A;
+        b0 = (1 + al * A) / a0; b1 = -2 * std::cos(w) / a0; b2 = (1 - al * A) / a0; a2 = (1 - al / A) / a0;
+    }
+    double run(double x) {
+        double y = b0 * x + b1 * (x1 - y1) + b2 * x2 - a2 * y2;
+        x2 = x1; x1 = x; y2 = y1; y1 = y; return y;
+    }
+};
 struct Body {
+    std::vector<Peak> eq[2];
     std::vector<Mode> modes[2]; double before[2] = {}, high[2] = {}, warm[2] = {}, h, presence;
     explicit Body(int sr) : h(std::exp(-2 * PI * 170 / sr)), presence(1 - std::exp(-2 * PI * 3000 / sr)) {
-        for (int ch = 0; ch < 2; ++ch) modes[ch] = bodyModes(ch, sr);
+        for (int ch = 0; ch < 2; ++ch) {
+            modes[ch] = bodyModes(ch, sr);
+            for (int i = 0; i < 24; ++i) eq[ch].push_back(Peak(220 * std::pow(2, i * 0.25), EQ_DB[i], sr));
+        }
     }
     void process(std::vector<float>& m) {
         for (size_t i = 0; i < m.size(); ++i) {
@@ -136,6 +153,7 @@ struct Body {
             warm[c] += presence * (x - warm[c]);
             double y = 0.55 * high[c] + 1.1 * (x - warm[c]);
             for (auto& mode : modes[c]) y += mode.run(x);
+            for (auto& peak : eq[c]) y = peak.run(y);
             m[i] = float(BODY_GAIN * y);
         }
     }
@@ -161,9 +179,9 @@ struct Live {
 // Rosin friction curve (static 1.2 falling to 0.35), solved against the string each sample, with
 // hysteresis: a slipping string keeps slipping for as long as a sliding solution exists.
 struct Friction {
-    bool slipping = false;
+    bool slipping = false; double v0 = 0.18;   // rounder curve = smoother tone
     double run(double dv, double force) {
-        const double mus = 1.2, mud = 0.35, v0 = SLIP_V0;
+        const double mus = 1.2, mud = 0.35;
         double s = std::fabs(dv);
         if (!slipping && s <= force * mus) return dv;
         double c = s - force * mud, disc = (v0 - c) * (v0 - c) - 4 * v0 * (force * mus - s);
@@ -245,7 +263,7 @@ inline void phrase(std::vector<float>& out, int sr, const std::vector<N>& p, int
         double stopAt = n.art == SPICCATO ? 0.075 : !live ? dur * s.hold : n.art == STACCATO ? 0.14
                         : releaseAt >= 0 ? double(releaseAt - (long long)at(n.start)) / sr : 1e9;
         bool lifted = last && since > stopAt;
-        double env = std::min(1.0, age / STYLE[p[0].art].att);
+        double env = std::min(1.0, age / (STYLE[p[0].art].att * (1 + std::max(0.0, (75.0 - n.vel) / 25))));
         env = env * env * (3 - 2 * env);
         if (lifted) env *= std::max(0.0, 1 - (since - stopAt) / s.rel);
         if (n.art == SPICCATO) env = since < 0.075 ? std::sin(PI * since / 0.075) : 0;   // one bounce
@@ -261,7 +279,12 @@ inline void phrase(std::vector<float>& out, int sr, const std::vector<N>& p, int
                        * env * (1 + 0.5 * s.accent * std::exp(-since / 0.03))
                        * std::pow(std::min(1.0, 600 / f), HIGH_EASE);
         double bite = slurred ? 0.3 * std::exp(-since / 0.01) : (0.5 + s.accent) * std::exp(-age / 0.02);
-        double grain = hiss * 0.06 * std::min(s.noise, 1.5) * (1 + bite);
+        // Clean up to the middle of the Bow pressure knob; above it the bow digs in and grinds.
+        double grit = std::clamp((k[4] - 0.5) * 2, 0.0, 1.0);
+        double grain = hiss * (0.004 + 0.2 * grit) * std::min(s.noise, 1.5) * (1 + bite);
+        force *= 1 + 0.5 * grit * grit;
+        if (lifted) { double c = std::min(1.0, env / 0.3); force *= c * c; }   // lift cleanly, no chatter
+        strings[which].grip.v0 = 0.18 - 0.145 * grit;
         double pole = std::clamp(0.52 - 0.2 * k[6] - 0.2 * level + (n.midi < 62 ? 0.07 : n.midi < 69 ? 0.03 : n.midi < 76 ? 0.0 : -0.03), 0.14, 0.7);
         double o = 2 * PI * f / sr;
         loop = sr / f - std::atan2(pole * std::sin(o), 1 - pole * std::cos(o)) / o;
@@ -282,7 +305,7 @@ inline void phrase(std::vector<float>& out, int sr, const std::vector<N>& p, int
         tone = (1 - c) * y + c * tone;
         low += 0.11 * (tone - low);
         y = n.art == PONTICELLO ? 1.6 * (tone - 0.7 * low) : tone;
-        if (!pluck) y += (white - hiss) * speed * 0.006;   // bow "air"
+        if (!pluck) y += (white - hiss) * speed * (0.001 + 0.008 * grit * grit);   // bow "air"
         y *= (0.35 + 0.65 * express) * (0.2 + 0.8 * k[1]) * (pluck ? 1.4 : 1.0) * std::min(1.0, double(total - t) / (0.03 * sr));
         pan += (n.pan - pan) * 0.002;
         double angle = std::clamp(pan / 128.0, 0.0, 1.0) * PI / 2;

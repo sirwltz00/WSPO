@@ -35,3 +35,6 @@ Each note shows its pitch line. Turn on Pitch, then Draw (freehand) or Points (t
 
 ## Not yet implemented
 Real-time (Oboe) engine, trained AI models, instruments other than violin, manual Bezier handles, MIDI export.
+
+## Reference data
+The body balance is fitted to harmonic measurements of solo violin notes from VSCO 2 Community Edition (CC0). No recorded audio is in the app.
