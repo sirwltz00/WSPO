@@ -114,18 +114,18 @@ inline double curveAt(const float* p, int n, double t) {
 inline std::vector<Mode> bodyModes(int ch, double r) {
         std::vector<Mode> modes = {{278,20,2.6,r}, {405,28,1,r}, {462,30,2,r}, {552,32,2,r}, {700,24,1.1,r}, {860,26,.8,r}};
         Noise random{12345}, side{uint32_t(99 + ch)};
-        for (double f = 980; f < 12000; f *= 1.06) {
+        for (double f = 980; f < 12000; f *= 1.042) {
             double hill = std::log2(f / 2700) / 0.7, hollow = std::log2(f / 1350) / 0.25;
             double gain = (0.08 + 0.16 * std::exp(-hill * hill)) * (1 - 0.4 * std::exp(-hollow * hollow))
-                          * (f > 6500 ? std::pow(6500 / f, 1.6) : 1.0) * std::pow(10.0, 0.22 * random());
+                          * (f > 6500 ? std::pow(6500 / f, 1.6) : 1.0) * std::pow(10.0, 0.5 * random());
             double sign = 1;
-            double freq = f * (1 + 0.03 * random() + 0.007 * side()), q = 28 + 14 * random();
-            modes.push_back(Mode(freq, q, sign * gain, r));
+            double freq = f * (1 + 0.02 * random() + 0.007 * side()), q = 70 + 45 * random();
+            modes.push_back(Mode(freq, q, (random() < -0.1 ? -1 : 1) * sign * gain, r));
         }
         return modes;
 }
 // Half-octave equaliser from 220 Hz, fitted to the harmonics of recorded solo violin notes.
-constexpr double EQ_DB[24] = {-14.9,-1.2,11.2,-15.9,-8.9,13.6,-0.5,-3.9,2.3,1.8,-2.2,-3.4,0.1,-1.3,1.2,1.2,-1.6,2.3,0.4,-4.1,-4.1,-6.1,-9.9,-10.7};
+constexpr double EQ_DB[24] = {-12.4,-1.3,8.8,-14.5,-7.6,13.2,-3.3,-3.0,2.8,2.2,-3.1,-3.1,-0.3,0.5,1.9,-0.1,0.9,1.9,1.5,-2.7,-1.7,-7.2,-8.2,-9.4};
 struct Peak {
     double b0, b1, b2, a2, x1 = 0, x2 = 0, y1 = 0, y2 = 0;
     Peak(double f, double db, double sr) {
@@ -138,9 +138,11 @@ struct Peak {
     }
 };
 struct Body {
+    Delay open[2][4]; double soft[2][4] = {}, openLength[4];
     std::vector<Peak> eq[2];
     std::vector<Mode> modes[2]; double before[2] = {}, high[2] = {}, warm[2] = {}, h, presence;
     explicit Body(int sr) : h(std::exp(-2 * PI * 170 / sr)), presence(1 - std::exp(-2 * PI * 3000 / sr)) {
+        for (int i = 0; i < 4; ++i) openLength[i] = sr / midiHz(55 + 7 * i) - 1;   // G D A E
         for (int ch = 0; ch < 2; ++ch) {
             modes[ch] = bodyModes(ch, sr);
             for (int i = 0; i < 24; ++i) eq[ch].push_back(Peak(220 * std::pow(2, i * 0.25), EQ_DB[i], sr));
@@ -149,6 +151,14 @@ struct Body {
     void process(std::vector<float>& m) {
         for (size_t i = 0; i < m.size(); ++i) {
             int c = i & 1; double x = m[i];
+            double ring = 0;
+            for (int j = 0; j < 4; ++j) {
+                double d = open[c][j].read(openLength[j]);
+                soft[c][j] += 0.5 * (d - soft[c][j]);
+                open[c][j].write(float(0.0025 * x + 0.99 * soft[c][j]));
+                ring += d;
+            }
+            x += ring;
             high[c] = h * (high[c] + x - before[c]); before[c] = x;
             warm[c] += presence * (x - warm[c]);
             double y = 0.55 * high[c] + 1.1 * (x - warm[c]);
@@ -194,17 +204,22 @@ struct Friction {
     }
 };
 struct String {
-    Delay neck, bridge; double lp = 0; Friction grip;
+    Delay neck, bridge, twistNeck, twistBridge; double lp = 0; Friction grip;
     double run(double loop, double beta, double pole, double gain, double bow, double force,
                double noise, double hit) {
         double in = bridge.read(loop * beta);
         lp = (1 - pole) * gain * in + pole * lp;
-        double br = -lp, nut = -neck.read(loop * (1 - beta)), add = 0;
+        double br = -lp, nut = -neck.read(loop * (1 - beta)), add = 0, twist = 0;
+        // torsional waves travel about five times faster and are heavily damped
+        double tb = -0.8 * twistBridge.read(std::max(1.0, loop * beta / 5.2));
+        double tn = -0.8 * twistNeck.read(std::max(1.0, loop * (1 - beta) / 5.2));
         if (force > 1e-6) {
-            add = grip.run(bow - (br + nut), force);
+            add = grip.run(bow - (br + nut + tb + tn), force);
             if (grip.slipping) add *= 1 + noise;   // rosin grain, only while sliding
+            twist = 0.25 * add; add *= 0.75;   // share by the two wave impedances
         } else grip.slipping = false;
         neck.write(float(br + add + hit)); bridge.write(float(nut + add + hit));
+        twistNeck.write(float(tb + twist)); twistBridge.write(float(tn + twist));
         return in;
     }
 };
@@ -271,10 +286,11 @@ inline void phrase(std::vector<float>& out, int sr, const std::vector<N>& p, int
         double swell = dur > 0.6 ? 1 + 0.18 * std::sin(PI * std::min(1.0, since / dur)) : 1;
         double change = (since - 0.012) / 0.016;
         double dip = slurred ? 1 - 0.22 * std::exp(-change * change) : 1;   // finger change
-        double speed = (0.03 + 0.17 * level) * env * accent * swell * dip * (1 + 3 * drift);
+        double rock = 1 + std::clamp(0.017 * bend, -0.25, 0.25);   // the vibrating finger rocks
+        double speed = rock * (0.03 + 0.17 * level) * env * accent * swell * dip * (1 + 3 * drift);
         if (n.art == TREMOLO) speed *= std::tanh(3 * std::sin(2 * PI * 6.5 * since + 0.4));   // real bow reversals
         // bow force as a share of Schelleng's maximum for this speed and position; it lifts with the bow
-        double beta = s.beta > 0 ? s.beta : 0.1 + 0.16 * k[5];
+        double beta = (s.beta > 0 ? s.beta : 0.1 + 0.16 * k[5]) * (1 + std::clamp(4 * drift, -0.12, 0.12));
         double force = pluck ? 0 : (FORCE_LO + 0.6 * k[4]) * s.press * (0.03 + 0.17 * level) / (0.85 * beta)
                        * env * (1 + 0.5 * s.accent * std::exp(-since / 0.03))
                        * std::pow(std::min(1.0, 600 / f), HIGH_EASE);
