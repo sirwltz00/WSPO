@@ -1,13 +1,17 @@
 # Sound engine layout (app/src/main/cpp)
-    engine/dsp.h                 shared blocks: delay, resonators, noise, curves, limiter
-    engine/note.h                note data
-    engine/renderer.h            brings instrument, articulations and room together (offline and held keys)
-    articulations/bowed_strings.h   Style/Technique interface, Smart, slurs, bow gestures, pluck, intonation
-    articulations/{plucked_strings,woodwinds,brass,percussion,keyboards}.h   documentation only
-    instruments/violin.h         violin values, friction, string, body, equaliser, voice
-    instruments/<24 others>.h    documentation only
-    reverb.h, jni.cpp            unchanged apart from jni's include
+
+- `engine/dsp.h`: shared blocks (delay, resonators, noise, curves, limiter).
+- `engine/note.h`: note data.
+- `engine/renderer.h`: voice grouping, phrase rendering, room, WAV output.
+- `articulations/bowed_strings.h`: bowed-string playing behavior (Smart, slurs, legato/portamento timing, bow gestures, vibrato, and articulation envelopes).
+- `instruments/violin.h`: violin identity (G/D/A/E string profiles, string friction, waveguides, body resonances, spectral contour, and per-note acoustic response).
+- `instruments/<24 others>.h`: documentation-only instrument stubs.
+- `reverb.h`, `jni.cpp`: shared room and Android JNI integration.
+
+## UI
+
+`MainActivity.kt` owns the piano roll and selection editing. Articulation is assigned from the selected-note selection bar; the piano-roll value-lane toolbar is reserved for velocity, pan, and expression. The instrument rack's articulation control remains the keyboard/draw brush.
 
 ## Limits
-The renderer still calls the violin directly; a second instrument will need an instrument interface.
-The articulation list is bowed-only, in both C++ and Kotlin. Only jni.cpp, test.cpp and the five code headers are compiled.
+
+The renderer still calls the violin directly; a second instrument needs an instrument interface. Articulation behavior is currently bowed-string focused. String selection is a deterministic default fingering, not a full alternate-fingering solver. Android packaging and physical-device audio still require a local Android SDK/NDK build.

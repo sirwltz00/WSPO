@@ -19,11 +19,35 @@ struct Technique {
 };
 inline bool isPlucked(int art) { return art == PIZZICATO || art == COLLEGNO; }
 inline bool crossesString(int semitones, float portamento) { return semitones > 5 && portamento < 0.7f; }
-inline int trillOffset(int art, double since, const Technique& t) {
-    return art == TRILL && std::fmod(since * t.trillHz, 1.0) > 0.5 ? 2 : 0;
+inline double trillOffset(int art, double since, const Technique& t) {
+    if (art != TRILL) return 0.0;
+    // Alternate the upper note with short eased finger changes instead of a hard
+    // square-wave semitone jump. This keeps trills articulated without sounding gated.
+    const double phase = std::fmod(std::max(0.0, since) * t.trillHz, 1.0);
+    constexpr double edge = 0.035;
+    auto ease = [](double x) {
+        x = std::clamp(x, 0.0, 1.0);
+        return x * x * (3.0 - 2.0 * x);
+    };
+    if (phase < 0.5 - edge) return 0.0;
+    if (phase < 0.5 + edge) return 2.0 * ease((phase - (0.5 - edge)) / (2.0 * edge));
+    if (phase < 1.0 - edge) return 2.0;
+    return 2.0 * (1.0 - ease((phase - (1.0 - edge)) / (2.0 * edge)));
 }
-inline double glideTime(int art, float portamento) {
-    return art == TRILL || art == RUNS ? 0.004 : 0.0025 + 0.12 * portamento * portamento * portamento;
+// Legato is a connected bow gesture, not an automatic glissando. With the Portamento
+// control at zero, only a tiny 3 ms pitch hand-off is used to avoid a discontinuity.
+// Raising the control adds an eased finger slide. variation is deliberately bounded
+// to +/-10% so repeated transitions are related but not mechanically identical.
+inline double legatoTransitionTime(int semitones, float portamento, double variation = 1.0) {
+    const double amount = std::clamp(double(portamento), 0.0, 1.0);
+    if (amount < 0.025) return 0.003;
+    const double interval = std::clamp(std::abs(semitones) / 7.0, 0.55, 1.45);
+    const double base = 0.018 + 0.19 * std::pow(amount, 1.45) * interval;
+    return base * std::clamp(variation, 0.90, 1.10);
+}
+inline double smootherStep(double x) {
+    x = std::clamp(x, 0.0, 1.0);
+    return x * x * x * (x * (x * 6.0 - 15.0) + 10.0);
 }
 inline double bowStopTime(int art, const Style& s, double dur, bool held, bool released, double releasedAt,
                           const Technique& t) {
@@ -43,11 +67,16 @@ inline double phraseSwell(double dur, double since) {
     return dur > 0.6 ? 1 + 0.18 * std::sin(PI * std::min(1.0, since / dur)) : 1;
 }
 inline double fingerChange(bool slurred, double since) {
-    double change = (since - 0.012) / 0.016;
-    return slurred ? 1 - 0.22 * std::exp(-change * change) : 1;
+    // A small transfer of left-hand pressure, not a note retrigger or a large
+    // amplitude hole. The bow remains engaged through the whole slur.
+    const double change = (since - 0.020) / 0.034;
+    return slurred ? 1.0 - 0.065 * std::exp(-change * change) : 1.0;
 }
 inline double bowReversal(int art, double since, const Technique& t) {   // tremolo
-    return art == TREMOLO ? std::tanh(3 * std::sin(2 * PI * t.tremoloHz * since + 0.4)) : 1.0;
+    if (art != TREMOLO) return 1.0;
+    const double phase = 2.0 * PI * t.tremoloHz * since + 0.4;
+    // Smooth velocity reversal with a slight asymmetry between the two bow strokes.
+    return std::sin(phase) * (0.90 + 0.10 * std::sin(2.0 * phase + 0.6));
 }
 inline double pluckExcitation(int art, int vel, double sample, double period, double& soft, const Technique& t) {
     if (sample >= period) return 0;

@@ -1,0 +1,9 @@
+WSPO VIOLIN LOWER-REGISTER A/B RENDER NOTES
+
+The Before render is the previous refined violin engine. The After render is the lower-register refinement.
+Both use the same four-note phrase (G3, B3, D4, F4), note timing, velocity, articulation, bow controls, 48 kHz stereo output and no reverb. Each version is RMS-matched to the same level. The A/B file plays Before, then 1.25 seconds of silence, then After.
+
+Sustain: four connected sustained notes across the lower register.
+Detache: the same pitches and velocities as short separated notes, using the existing détaché articulation.
+
+These are listening prototypes, not a claim of exact reproduction of a particular violin.

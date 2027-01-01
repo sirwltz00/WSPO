@@ -1,0 +1,9 @@
+WSPO Violin Legato / Articulation A-B renders
+
+48 kHz, 16-bit PCM, stereo.
+Before = Lower-Register-Refined baseline source.
+After = this update.
+Same-string and cross-string legato A/B renders use the same phrase data and Portamento = 0.38. Each A/B file plays Before, 0.9 seconds of silence, then After. A/B sections are RMS-matched.
+The mixed articulation A/B uses the same note data and controls before and after.
+WSPO-Legato-After-Pure-Slur.wav is the revised same-string phrase with Portamento = 0.00.
+These are host-engine renders; they are not Android-device recordings.

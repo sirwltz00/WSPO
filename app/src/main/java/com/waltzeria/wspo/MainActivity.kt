@@ -966,8 +966,7 @@ class MainActivity : ComponentActivity() {
                 Arranger(Modifier.weight(if (editing == null) 1f else 1.001f - split))
                 if (editing != null) {
                     RollHandle(area)
-                    Editor(Modifier.weight(if (lane == 3) split * 0.4f else split))
-                    if (lane == 3) ArticulationPanel(Modifier.weight(split * 0.6f))
+                    Editor(Modifier.weight(split))
                 }
             }
             if (showRack && !floating) Rack(Modifier.width(270.dp).fillMaxHeight())
@@ -993,10 +992,9 @@ class MainActivity : ComponentActivity() {
             Chip("Snap " + mapOf(1 to "1/16", 2 to "1/8", 4 to "1/4", 16 to "bar")[snap]) {
                 snap = when (snap) { 1 -> 2; 2 -> 4; 4 -> 16; else -> 1 }
             }
-            listOf("Velocity", "Pan", "Articulation", "Expression").forEachIndexed { i, t ->
-                Chip(t, lane == i + 1) {
-                    lane = if (lane == i + 1) 0 else i + 1
-                    if (lane == 3 && split < 0.85f) split = 0.85f
+            listOf("Velocity" to 1, "Pan" to 2, "Expression" to 4).forEach { (label, value) ->
+                Chip(label, lane == value) {
+                    lane = if (lane == value) 0 else value
                 }
             }
             Chip("Pitch", pitchTool > 0) {
@@ -1215,11 +1213,33 @@ class MainActivity : ComponentActivity() {
 
     @Composable
     private fun SelectionBar(modifier: Modifier) {
+        var articulationMenu by remember { mutableStateOf(false) }
+        val selectedArts = selected.map { it.art }.distinct()
+        val articulationLabel = when {
+            selectedArts.size > 1 -> "Articulation: Mixed ▾"
+            selectedArts.single() < 0 -> "Articulation: Smart ▾"
+            else -> "Articulation: ${ARTS[selectedArts.first()]} ▾"
+        }
         Row(
             modifier.padding(4.dp).background(Panel, RoundedCornerShape(8.dp))
                 .border(1.dp, Cerulean, RoundedCornerShape(8.dp)).padding(4.dp),
-            Arrangement.spacedBy(4.dp)
+            Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically
         ) {
+            Box {
+                Chip(articulationLabel) { articulationMenu = true }
+                DropdownMenu(expanded = articulationMenu, onDismissRequest = { articulationMenu = false }) {
+                    ARTS.indices.forEach { art ->
+                        DropdownMenuItem(
+                            text = { Text(ARTS[art], color = if (selectedArts.size == 1 && selectedArts.first() == (if (art == 15) -1 else art)) Cerulean else Color.White) },
+                            onClick = {
+                                val value = if (art == 15) -1 else art
+                                transform { it.copy(art = value) }
+                                articulationMenu = false
+                            }
+                        )
+                    }
+                }
+            }
             Chip("Copy") {
                 clipboard = notes.filter { it in selected }
                 selected = setOf()
@@ -1351,7 +1371,7 @@ class MainActivity : ComponentActivity() {
                 }
             }
             if (pitchTool > 0) PitchBar(Modifier.align(Alignment.TopCenter))
-            else if (selected.isNotEmpty() && box == null) SelectionBar(
+            if (selected.isNotEmpty() && box == null) SelectionBar(
                 Modifier.align(Alignment.BottomCenter).padding(bottom = if (valueLane) VEL else 0.dp))
         }
     }
@@ -1495,45 +1515,4 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    // One articulation per note: once one is chosen the others lock until it is cleared.
-    private fun assign(n: Note, a: Int) {
-        val i = notes.indexOf(n)
-        if (i < 0) return
-        snapshot()
-        val updated = n.copy(art = if (a == 15 || n.art == a) -1 else a)
-        notes[i] = updated
-        if (n in selected) selected = selected - n + updated
-        save()
-    }
-
-    @Composable
-    private fun ArticulationPanel(modifier: Modifier) {
-        val ordered = notes.sortedWith(compareBy<Note> { it.start }.thenByDescending { it.midi })
-        Row(modifier.fillMaxWidth().background(Panel).verticalScroll(rememberScrollState())) {
-            Column(Modifier.width(110.dp)) {
-                Box(Modifier.height(34.dp))
-                ARTS.forEach {
-                    Box(Modifier.height(34.dp).padding(start = 8.dp), Alignment.CenterStart) { Text(it, fontSize = 12.sp) }
-                }
-            }
-            LazyRow(Modifier.weight(1f)) {
-                items(ordered) { n ->
-                    Column(Modifier.width(48.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                        Box(Modifier.height(34.dp), Alignment.Center) {
-                            Text(name(n.midi) + "\n" + position(n.start), color = Ice, fontSize = 9.sp, lineHeight = 11.sp)
-                        }
-                        ARTS.indices.forEach { a ->
-                            val on = (if (n.art < 0) 15 else n.art) == a
-                            val free = true
-                            Box(Modifier.size(48.dp, 34.dp).clickable(enabled = free) { assign(n, a) }, Alignment.Center) {
-                                Box(Modifier.size(20.dp).clip(CircleShape)
-                                    .background(if (on) Cerulean else Color.Transparent)
-                                    .border(2.dp, if (free) Cerulean else Line, CircleShape))
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
 }

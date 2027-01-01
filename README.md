@@ -38,3 +38,7 @@ Real-time (Oboe) engine, trained AI models, instruments other than violin, manua
 
 ## Reference data
 The body balance is fitted to harmonic measurements of solo violin notes from VSCO 2 Community Edition (CC0). No recorded audio is in the app.
+
+## Violin legato / articulation update
+
+The current source adds a connected slurred-legato transition with independently controlled portamento, deterministic +/-10% transition-time variation, default G/D/A/E string profiles, and per-note bow-gesture variation. Articulation assignment is available from the piano-roll selection bar when notes are selected; see `LEGATO_ARTICULATION_UPDATE.md` for implementation and verification details.
