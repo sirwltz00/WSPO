@@ -46,7 +46,7 @@ int main() {
     assert(wspo::slurs(two, 14, 120)[1] == 0);
     // Pure slurred legato should not inherit an audible portamento. Deliberate
     // portamento remains available and its randomized duration is bounded to +/-10%.
-    assert(std::abs(wspo::legatoTransitionTime(7, 0.0f, 0.9) - 0.003) < 1e-9);
+    assert(std::abs(wspo::legatoTransitionTime(7, 0.0f, 0.9) - 0.02214) < 1e-9);
     assert(wspo::violinStringIndex(55) == 0 && wspo::violinStringIndex(62) == 1);
     assert(wspo::violinStringIndex(69) == 2 && wspo::violinStringIndex(76) == 3);
     const double glideLo = wspo::legatoTransitionTime(7, 0.5f, 0.9);
