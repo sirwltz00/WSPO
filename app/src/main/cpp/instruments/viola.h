@@ -1,7 +1,7 @@
 // VIOLA: its acoustic identity. C3 upward, small body for its pitch (warm alto chest resonance,
 // transitional dip ~960 Hz, projecting Bridge Hill ~1790 Hz, slower bow response and heavier C-string inertia),
 // thermal rosin friction, two-polarization passive bridge coupling, 2x oversampled string waveguide,
-// physical finger-slide mechanics, sympathetic C3/G3/D4/A4 resonance, and corpus radiativity.
+// physical finger-slide mechanics, sympathetic C3/G3/D4/A4 resonance, and open corpus air radiativity.
 // Playing techniques live in articulations/bowed_strings.h.
 #pragma once
 #include <algorithm>
@@ -14,37 +14,38 @@
 namespace wspo::viola {
 
 const Style STYLE[15] = {
-    {.052,.14,1,0,.62,0,1.04,.94,1.00,.986},      // 0: SUSTAIN
-    {.038,.12,1,0,.80,0,1.02,.96,.82,.986},       // 1: LEGATO
-    {.064,.16,1,0,1.20,0,1.04,.94,1.00,.986},     // 2: VIBRATO (reserved)
-    {.014,.105,.48,.52,0,0,1.10,1.04,1.45,.990},  // 3: STACCATO
-    {.005,.058,.18,.82,0,0,1.05,1.08,2.05,.994},  // 4: SPICCATO
-    {.024,.065,.90,.35,.42,0,1.04,.98,1.15,.987}, // 5: DETACHE
-    {.012,.095,.82,.85,.82,0,1.18,1.06,1.65,.988},// 6: MARCATO
-    {.001,.02,0,0,0,0,1,.88,0,.9955},             // 7: PIZZICATO
-    {.090,.18,1,0,.55,0,.92,.35,.52,.983},        // 8: SORDINO
-    {.028,.085,1,.2,0,0,1.08,1.02,1.90,.987},     // 9: TREMOLO (reserved / stroke)
-    {.038,.09,1,0,0,0,1.02,.96,1.00,.986},        // 10: TRILL
-    {.011,.04,.96,.15,0,0,1.04,1.00,1.05,.987},   // 11: RUNS
-    {.001,.02,0,0,0,0,1,1.16,0,.974},             // 12: COLLEGNO
-    {.048,.11,1,0,.45,.068,1.02,1.90,2.15,.987},  // 13: PONTICELLO
-    {.090,.16,1,0,.58,.28,.84,.38,.78,.986}       // 14: TASTO
+    {.052,.14,1,0,.62,0,1.04,.96,1.00,.986},      // 0: SUSTAIN
+    {.038,.12,1,0,.80,0,1.02,.98,.85,.986},       // 1: LEGATO
+    {.064,.16,1,0,1.20,0,1.04,.96,1.00,.986},     // 2: VIBRATO (reserved)
+    {.014,.105,.48,.52,0,0,1.10,1.06,1.45,.990},  // 3: STACCATO
+    {.005,.058,.18,.82,0,0,1.05,1.10,2.05,.994},  // 4: SPICCATO
+    {.024,.065,.90,.35,.42,0,1.04,1.00,1.15,.987},// 5: DETACHE
+    {.012,.095,.82,.85,.82,0,1.18,1.08,1.65,.988},// 6: MARCATO
+    {.001,.02,0,0,0,0,1,.90,0,.9955},             // 7: PIZZICATO
+    {.090,.18,1,0,.55,0,.92,.36,.52,.983},        // 8: SORDINO
+    {.028,.085,1,.2,0,0,1.08,1.04,1.90,.987},     // 9: TREMOLO (reserved / stroke)
+    {.038,.09,1,0,0,0,1.02,.98,1.00,.986},        // 10: TRILL
+    {.011,.04,.96,.15,0,0,1.04,1.02,1.05,.987},   // 11: RUNS
+    {.001,.02,0,0,0,0,1,1.18,0,.974},             // 12: COLLEGNO
+    {.048,.11,1,0,.45,.068,1.02,1.95,2.15,.987},  // 13: PONTICELLO
+    {.090,.16,1,0,.58,.28,.84,.40,.80,.986}       // 14: TASTO
 };
 
 constexpr double BODY_GAIN = 0.76, FORCE_LO = 0.068, HIGH_EASE = 0.20;
 static_assert(sizeof(STYLE) / sizeof(STYLE[0]) == ART_COUNT - 1, "one style per playable articulation");
 constexpr Technique VIOLA_TECHNIQUE = {0.088, 0.130, 6.4, 7.0, 0.14, 0.065, 0.38, 1.65, 130.8, 2.8};
 
-// Distinct physical open-string identities (C3, G3, D4, A4): thicker gauge & darker damping than violin.
+// Distinct physical open-string identities (C3, G3, D4, A4): thicker gauge & darker midrange than violin,
+// balanced to stay sweet without losing upper harmonic air.
 struct StringProfile {
     int openMidi;
     double nutCutoffHz, loopGain, dispersion, bowPressure, bowPosition, torsionShare, rosin, spectralCut;
 };
 constexpr StringProfile VIOLA_STRINGS[4] = {
-    { 48,  5800.0, 0.9918, -0.042, 1.075, 1.040, 0.230, 1.08, 0.88 }, // C3: thick wound gut/synthetic core
-    { 55,  7600.0, 0.9928, -0.062, 1.040, 1.020, 0.180, 1.04, 0.93 }, // G3: warm wound alto baritone
-    { 62,  9800.0, 0.9938, -0.088, 1.010, 1.002, 0.135, 1.01, 0.97 }, // D4: singing alto core
-    { 69, 12200.0, 0.9946, -0.140, 0.975, 0.980, 0.080, 0.97, 1.03 }  // A4: focused steel/synthetic top string
+    { 48,  6600.0, 0.9918, -0.042, 1.075, 1.040, 0.230, 1.08, 0.90 }, // C3: thick wound gut/synthetic core
+    { 55,  8600.0, 0.9928, -0.062, 1.040, 1.020, 0.180, 1.04, 0.95 }, // G3: warm wound alto baritone
+    { 62, 11000.0, 0.9938, -0.088, 1.010, 1.002, 0.135, 1.01, 0.99 }, // D4: singing alto core
+    { 69, 13400.0, 0.9946, -0.140, 0.975, 0.980, 0.080, 0.97, 1.04 }  // A4: focused steel/synthetic top string
 };
 
 inline int violaStringIndex(int midi) {
@@ -60,8 +61,8 @@ inline int violaStringIndex(int midi) {
     return selected;
 }
 
-inline std::vector<float> autoBend(int midi, int start, int len, int art, int bpm, float depth, float rate) {
-    return autoBend(STYLE, midi, start, len, art, bpm, depth, rate);
+inline std::vector<float> autoBend(int midi, int start, int len, int art, int bpm, float depth, float rate, int shape = 0) {
+    return autoBend(STYLE, midi, start, len, art, bpm, depth, rate, 4.4, shape);
 }
 
 inline double fingerboardGlide(double from, double to, double u, double asymPow) {
@@ -142,11 +143,11 @@ inline std::vector<Mode> bodyModes(int ch, double r) {
     add(1790.0, 2.2,  0.26);
     add(2760.0, 2.8,  0.14);
 
-    // Gentle high-frequency corpus radiativity with darker alto slope.
+    // Open, airy high-frequency corpus radiativity across 3.25-12.4 kHz.
     Noise hiRand{0x3F91u};
-    for (double f = 3250.0; f < 8800.0 && f < 0.45 * r; f *= 1.125) {
-        const double envelope = std::pow(3250.0 / f, 1.12);
-        const double amp = (0.21 * envelope) * (0.84 + 0.32 * (hiRand() + 1.0) * 0.5);
+    for (double f = 3250.0; f < 12400.0 && f < 0.45 * r; f *= 1.12) {
+        const double envelope = std::pow(3250.0 / f, 0.90);
+        const double amp = (0.27 * envelope) * (0.84 + 0.32 * (hiRand() + 1.0) * 0.5);
         const double q = 26.0 + 12.0 * std::log2(f / 3250.0);
         const double polarity = hiRand() < 0.0 ? -1.0 : 1.0;
         add(f, q, polarity * amp);
@@ -167,8 +168,9 @@ struct Body {
         : sympDcCoeff(1.0 - std::exp(-2.0 * PI * 48.0 / sr)),
           sympPole(std::exp(-2.0 * PI * 3000.0 / sr)),
           subCut{ViolinHighPass(104.0, 0.707, sr), ViolinHighPass(104.0, 0.707, sr)},
-          bridgeDirectHp{ViolinHighPass(2150.0, 0.65, sr), ViolinHighPass(2150.0, 0.65, sr)},
-          airCoeff(std::exp(-2.0 * PI * 10200.0 / sr)) {
+          // Highpass above 3.8 kHz radiates silky bow air & rosin whisper without leaking 1.8 kHz sawtooth buzz.
+          bridgeDirectHp{ViolinHighPass(3800.0, 0.65, sr), ViolinHighPass(3800.0, 0.65, sr)},
+          airCoeff(std::exp(-2.0 * PI * 13600.0 / sr)) {
         for (int i = 0; i < 4; ++i) {
             const double fOpen = midiHz(VIOLA_STRINGS[i].openMidi);
             const double w = 2.0 * PI * fOpen / sr;
@@ -179,9 +181,9 @@ struct Body {
             modes[ch] = bodyModes(ch, sr);
             contour[ch].emplace_back(465.0,   0.55, 0.80, sr);
             contour[ch].emplace_back(960.0,  -1.15, 0.75, sr);
-            contour[ch].emplace_back(1820.0,  0.20, 0.85, sr);
-            contour[ch].emplace_back(4200.0, -1.15, 0.75, sr);
-            contour[ch].emplace_back(7400.0, -2.80, 0.75, sr);
+            contour[ch].emplace_back(1820.0,  0.15, 0.85, sr);
+            contour[ch].emplace_back(4200.0, -0.30, 0.75, sr);
+            contour[ch].emplace_back(8400.0,  0.95, 0.68, sr);
         }
     }
 
@@ -205,7 +207,7 @@ struct Body {
             double y = 0.0;
             for (auto& mode : modes[c]) y += mode.run(bodyIn);
 
-            y += 0.036 * bridgeDirectHp[c].run(bodyIn);
+            y += 0.072 * bridgeDirectHp[c].run(bodyIn);
 
             for (auto& band : contour[c]) y = band.run(y);
             airLp[c] = (1.0 - airCoeff) * y + airCoeff * airLp[c];
@@ -384,6 +386,7 @@ void phrase(std::vector<float>& out, int sr, const std::vector<N>& p, int bpm, c
 
     double level = -1, tone = 0, hiss = 0, drift = 0, microPitch = 0, jitterLp = 0, hairRipple = 0,
            rosinLp = 0, rosinHp = 0, woodLp = 0, woodHp = 0, slideScrapeLp = 0, slideScrapeHp = 0,
+           airNoiseLp = 0, airNoiseHp = 0,
            loop = 0, ringLoop = 0, brLen = 0, pan = p[0].pan;
     bool ringing = false;
     int fingerAction = 0;
@@ -401,12 +404,14 @@ void phrase(std::vector<float>& out, int sr, const std::vector<N>& p, int bpm, c
     const double microCoeff = 1.0 - std::exp(-2.0 * PI * 16.0 / sr);
     const double jitterCoeff = 1.0 - std::exp(-2.0 * PI * 200.0 / sr);
     const double rippleCoeff = 1.0 - std::exp(-2.0 * PI * 48.0 / sr);
-    const double rosinLpCoeff = 1.0 - std::exp(-2.0 * PI * 5400.0 / sr);
-    const double rosinHpCoeff = 1.0 - std::exp(-2.0 * PI * 540.0 / sr);
+    const double rosinLpCoeff = 1.0 - std::exp(-2.0 * PI * 7600.0 / sr);
+    const double rosinHpCoeff = 1.0 - std::exp(-2.0 * PI * 700.0 / sr);
     const double woodLpCoeff  = 1.0 - std::exp(-2.0 * PI * 1150.0 / sr);
     const double woodHpCoeff  = 1.0 - std::exp(-2.0 * PI * 190.0 / sr);
     const double scrapeLpCoeff = 1.0 - std::exp(-2.0 * PI * 3700.0 / sr);
     const double scrapeHpCoeff = 1.0 - std::exp(-2.0 * PI * 760.0 / sr);
+    const double airNoiseLpCoeff = 1.0 - std::exp(-2.0 * PI * 13200.0 / sr);
+    const double airNoiseHpCoeff = 1.0 - std::exp(-2.0 * PI * 3800.0 / sr);
     const double brLenCoeff = 1.0 - std::exp(-2.0 * PI * 22.0 / sr);
     const double bendCenterCoeff = 1.0 - std::exp(-2.0 * PI * 1.6 / sr);
     const double slideAttCoeff = 1.0 - std::exp(-2.0 * PI * 160.0 / sr);
@@ -448,7 +453,7 @@ void phrase(std::vector<float>& out, int sr, const std::vector<N>& p, int bpm, c
         const float bendDepth = vibrato ? k.vibratoDepth : 0.0f;
         curves.push_back(n.points ? std::vector<float>(n.bend, n.bend + 2 * n.points)
                                   : autoBend(n.midi, n.start, live ? 64 : n.len, bendArt,
-                                             bpm, bendDepth, k.vibratoSpeed));
+                                             bpm, bendDepth, k.vibratoSpeed, vibrato ? n.vib : 0));
     }
     long long releaseAt = -1;
     double soft = 0;
@@ -773,7 +778,6 @@ void phrase(std::vector<float>& out, int sr, const std::vector<N>& p, int bpm, c
         brLen = std::clamp(brLen, std::max(1.5, 0.78 * targetBrLen), std::min(0.42 * loopEst, 1.28 * targetBrLen));
         const double beta = std::clamp(brLen / loopEst, 0.04, 0.42);
 
-        // Smooth exponential bow-weight catch prevents sudden force cliff and harsh sawtooth scraping.
         const double catchBoost = (0.40 + 0.36 * s.accent) * std::exp(-age / 0.036);
         const double forceEnv = (lifted || n.art == SPICCATO) ? env : std::max(env, catchBoost);
         const double slideForceEase = 1.0 - 0.12 * slideEnv;
@@ -785,8 +789,7 @@ void phrase(std::vector<float>& out, int sr, const std::vector<N>& p, int bpm, c
                                * bowForceVariation * (1.0 + 0.08 * cWeight)
                                * std::pow(std::min(1.0, 900.0 / fNom), HIGH_EASE);
 
-        if (!pluck && !lifted && env > 0.06 && n.art != STACCATO) {
-            // Keep resting strokes above Schelleng F_min so they lock cleanly on fundamental f0.
+        if (!pluck && !lifted && env > 0.06 && n.art != STACCATO && n.art != TASTO) {
             force = std::max(force, 0.145 * std::fabs(speed) / (0.85 * beta) * env);
         }
 
@@ -823,12 +826,12 @@ void phrase(std::vector<float>& out, int sr, const std::vector<N>& p, int bpm, c
         nutCutHz *= 1.0 + 0.0022 * std::clamp(effectiveBend, -40.0, 40.0);
         nutCutHz *= (1.0 - 0.42 * slideEnv) * (1.0 - 0.14 * trillHammerEnv - 0.04 * std::clamp(trillNow / 2.0, 0.0, 1.0));
         nutCutHz *= 1.0 + (0.06 * highNorm + 0.10 * slideEnv) * jitterLp;
-        nutCutHz = std::clamp(nutCutHz, 1900.0, 0.44 * ssr);
+        nutCutHz = std::clamp(nutCutHz, 2100.0, 0.44 * ssr);
         const double poleNut = std::clamp(std::exp(-2.0 * PI * nutCutHz / ssr), 0.03, 0.80);
 
-        // Soften bridge reflection slightly to round off sharp sawtooth corners on thicker alto strings.
-        const double brCutHz = std::clamp(n.art == PONTICELLO ? 24500.0 : 16200.0, 8500.0, 0.46 * ssr);
-        const double poleBr = std::clamp(std::exp(-2.0 * PI * brCutHz / ssr), 0.01, 0.42);
+        // Soft enough bridge corner rounding to avoid harsh sawtooth glare while preserving airy definition.
+        const double brCutHz = std::clamp(n.art == PONTICELLO ? 27000.0 : 19500.0, 9000.0, 0.46 * ssr);
+        const double poleBr = std::clamp(std::exp(-2.0 * PI * brCutHz / ssr), 0.01, 0.38);
         const double gainBr = 0.9958 + 0.0010 * openBlend;
 
         const double dispA = std::clamp(stringProfile.dispersion * (1.0 + 0.042 * stoppedCont), -0.35, -0.02);
@@ -853,13 +856,19 @@ void phrase(std::vector<float>& out, int sr, const std::vector<N>& p, int bpm, c
         slideScrapeHp += scrapeHpCoeff * (slideScrapeLp - slideScrapeHp);
         const double slideScrapeBand = slideScrapeLp - slideScrapeHp;
 
+        const double airSource = (0.65 * white2 + 0.35 * burst) * (1.0 + 0.30 * hairRipple);
+        airNoiseLp += airNoiseLpCoeff * (airSource - airNoiseLp);
+        airNoiseHp += airNoiseHpCoeff * (airNoiseLp - airNoiseHp);
+        const double bowAirBand = airNoiseLp - airNoiseHp;
+
         const double bowAct = std::clamp(std::fabs(speed) / 0.13, 0.0, 1.5) * std::min(1.0, force / 0.04);
+        const double airAct = std::clamp(std::fabs(speed) / 0.11, 0.0, 1.5) * std::min(1.0, force / 0.015);
         const double hit = pluck ? pluckExcitation(n.art, n.vel, since * sr, loop / os, soft, noteTechnique) : 0.0;
         const double spiccatoTap = (n.art == SPICCATO && since < 0.0055)
             ? white * 0.0095 * (0.4 + 0.6 * n.vel / 127.0) * std::sin(PI * since / 0.0055)
             : 0.0;
         const double hairIntoString = (!pluck && force > 1e-6)
-            ? rosinBand * (0.0040 + 0.015 * highNorm + 0.004 * cWeight + 0.023 * grit + 0.006 * crossCatchEnv) * bowAct * s.noise
+            ? rosinBand * (0.0065 + 0.016 * highNorm + 0.006 * cWeight + 0.025 * grit + 0.006 * crossCatchEnv) * bowAct * s.noise
             : 0.0;
         const double stringWoundScale = 1.40 - 0.18 * currentString;
         const double fingerScrape = (!pluck && slideEnv > 0.01)
@@ -928,24 +937,27 @@ void phrase(std::vector<float>& out, int sr, const std::vector<N>& p, int bpm, c
                                             : (n.art == PONTICELLO ? (0.22 + 0.78 * rawToneScale) : rawToneScale);
 
         const double stringRegister = std::clamp((pitch - 48.0) / 38.0, 0.0, 1.0);
-        const double cut = std::clamp((8600.0 + 2800.0 * stringRegister
-                                     + 2400.0 * k.brightness * (0.25 + 0.75 * level))
-                                     * stringProfile.spectralCut * s.bright, 2000.0, 0.46 * sr);
+        const double cut = std::clamp((10800.0 + 3200.0 * stringRegister
+                                     + 2800.0 * k.brightness * (0.25 + 0.75 * level))
+                                     * stringProfile.spectralCut * s.bright, 2200.0, 0.46 * sr);
         const double c = std::exp(-2.0 * PI * cut / sr);
         tone = (1.0 - c) * yString + c * tone;
         double y = tone * tonePitchScale;
 
         if (!pluck && force > 1e-6) {
             const double slipW = strings[which].grip.slipping ? 1.0 : 0.55;
-            const double rosinGain = 0.0125 * (1.0 + 0.48 * highNorm + 0.16 * cWeight + 1.5 * grit * grit + 0.35 * crossCatchEnv) * slipW;
-            const double woodGain  = 0.0290 * (1.0 + 0.40 * highNorm + 0.24 * cWeight + 0.8 * bite);
+            const double rosinGain = 0.0185 * (1.0 + 0.50 * highNorm + 0.22 * cWeight + 1.5 * grit * grit + 0.35 * crossCatchEnv) * slipW;
+            const double woodGain  = 0.0300 * (1.0 + 0.40 * highNorm + 0.24 * cWeight + 0.8 * bite);
             const double bowNoise = (rosinBand * rosinGain + woodBand * woodGain)
                                   * (1.0 + 0.75 * bite) * s.noise * bowAct * textureVariation;
-            y += bowNoise + slideScrapeBand * (0.0110 * slideEnv * slideSpeedGain * stringWoundScale * bowAct);
+            const double airArtScale = (n.art == TASTO) ? 1.30 : (n.art == SORDINO ? 0.50 : std::clamp(s.noise, 0.82, 1.50));
+            const double airGain = 0.0095 * (1.0 + 0.22 * highNorm + 0.25 * cWeight + 0.30 * bite) * airArtScale * airAct * textureVariation;
+            y += bowNoise + bowAirBand * airGain
+               + slideScrapeBand * (0.0110 * slideEnv * slideSpeedGain * stringWoundScale * bowAct);
         }
 
         if (n.art == SORDINO) {
-            const double muteCoeff = std::exp(-2.0 * PI * 1450.0 / sr);
+            const double muteCoeff = std::exp(-2.0 * PI * 1550.0 / sr);
             mute = (1.0 - muteCoeff) * y + muteCoeff * mute;
             y = 0.86 * mute;
         }

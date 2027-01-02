@@ -59,8 +59,8 @@ inline int violinStringIndex(int midi) {
     return selected;
 }
 
-inline std::vector<float> autoBend(int midi, int start, int len, int art, int bpm, float depth, float rate) {
-    return autoBend(STYLE, midi, start, len, art, bpm, depth, rate);
+inline std::vector<float> autoBend(int midi, int start, int len, int art, int bpm, float depth, float rate, int shape = 0) {
+    return autoBend(STYLE, midi, start, len, art, bpm, depth, rate, 4.4, shape);
 }
 
 inline double fingerboardGlide(double from, double to, double u, double asymPow) {
@@ -141,9 +141,9 @@ inline std::vector<Mode> bodyModes(int ch, double r) {
     add(3460.0, 3.2,  0.20);
 
     Noise hiRand{0x51A7u};
-    for (double f = 4260.0; f < 10800.0 && f < 0.45 * r; f *= 1.115) {
-        const double envelope = std::pow(4260.0 / f, 0.92);
-        const double amp = (0.31 * envelope) * (0.84 + 0.32 * (hiRand() + 1.0) * 0.5);
+    for (double f = 4260.0; f < 12400.0 && f < 0.45 * r; f *= 1.115) {
+        const double envelope = std::pow(4260.0 / f, 0.90);
+        const double amp = (0.32 * envelope) * (0.84 + 0.32 * (hiRand() + 1.0) * 0.5);
         const double q = 28.0 + 13.0 * std::log2(f / 4260.0);
         const double polarity = hiRand() < 0.0 ? -1.0 : 1.0;
         add(f, q, polarity * amp);
@@ -165,7 +165,7 @@ struct Body {
           sympPole(std::exp(-2.0 * PI * 7500.0 / sr)),
           subCut{ViolinHighPass(175.0, 0.707, sr), ViolinHighPass(175.0, 0.707, sr)},
           bridgeDirectHp{ViolinHighPass(1900.0, 0.65, sr), ViolinHighPass(1900.0, 0.65, sr)},
-          airCoeff(std::exp(-2.0 * PI * 12400.0 / sr)) {
+          airCoeff(std::exp(-2.0 * PI * 13800.0 / sr)) {
         for (int i = 0; i < 4; ++i) {
             const double fOpen = midiHz(VIOLIN_STRINGS[i].openMidi);
             const double w = 2.0 * PI * fOpen / sr;
@@ -176,8 +176,8 @@ struct Body {
             modes[ch] = bodyModes(ch, sr);
             contour[ch].emplace_back(920.0,  -1.45, 0.75, sr);
             contour[ch].emplace_back(2480.0,  0.40, 0.95, sr);
-            contour[ch].emplace_back(6400.0, -0.55, 0.75, sr);
-            contour[ch].emplace_back(9600.0, -2.50, 0.75, sr);
+            contour[ch].emplace_back(6400.0, -0.45, 0.75, sr);
+            contour[ch].emplace_back(9600.0, -1.45, 0.75, sr);
         }
     }
 
@@ -201,7 +201,7 @@ struct Body {
             double y = 0.0;
             for (auto& mode : modes[c]) y += mode.run(bodyIn);
 
-            y += 0.050 * bridgeDirectHp[c].run(bodyIn);
+            y += 0.056 * bridgeDirectHp[c].run(bodyIn);
 
             for (auto& band : contour[c]) y = band.run(y);
             airLp[c] = (1.0 - airCoeff) * y + airCoeff * airLp[c];
@@ -375,6 +375,7 @@ void phrase(std::vector<float>& out, int sr, const std::vector<N>& p, int bpm, c
 
     double level = -1, tone = 0, hiss = 0, drift = 0, microPitch = 0, jitterLp = 0, hairRipple = 0,
            rosinLp = 0, rosinHp = 0, woodLp = 0, woodHp = 0, slideScrapeLp = 0, slideScrapeHp = 0,
+           airNoiseLp = 0, airNoiseHp = 0,
            loop = 0, ringLoop = 0, brLen = 0, pan = p[0].pan;
     bool ringing = false;
     int fingerAction = 0; // +1 = finger hammer-on, -1 = finger pull-off, 0 = none
@@ -385,7 +386,6 @@ void phrase(std::vector<float>& out, int sr, const std::vector<N>& p, int bpm, c
     size_t changed = 0, lastCrossAt = 0;
     bool crossed = false, ringWasOpen = true;
 
-    // Human legato gesture & landing intonation state.
     double landingErrCents = 0.0, landingErrTau = 0.078;
     double dipCenterSec = 0.006, dipWidthSec = 0.014, dipDepthAmt = 0.085;
     double anticipEase = 0.0, crossCatchEnv = 0.0;
@@ -393,12 +393,14 @@ void phrase(std::vector<float>& out, int sr, const std::vector<N>& p, int bpm, c
     const double microCoeff = 1.0 - std::exp(-2.0 * PI * 18.0 / sr);
     const double jitterCoeff = 1.0 - std::exp(-2.0 * PI * 240.0 / sr);
     const double rippleCoeff = 1.0 - std::exp(-2.0 * PI * 55.0 / sr);
-    const double rosinLpCoeff = 1.0 - std::exp(-2.0 * PI * 6200.0 / sr);
+    const double rosinLpCoeff = 1.0 - std::exp(-2.0 * PI * 6800.0 / sr);
     const double rosinHpCoeff = 1.0 - std::exp(-2.0 * PI * 650.0 / sr);
     const double woodLpCoeff  = 1.0 - std::exp(-2.0 * PI * 1350.0 / sr);
     const double woodHpCoeff  = 1.0 - std::exp(-2.0 * PI * 240.0 / sr);
     const double scrapeLpCoeff = 1.0 - std::exp(-2.0 * PI * 4200.0 / sr);
     const double scrapeHpCoeff = 1.0 - std::exp(-2.0 * PI * 900.0 / sr);
+    const double airNoiseLpCoeff = 1.0 - std::exp(-2.0 * PI * 13000.0 / sr);
+    const double airNoiseHpCoeff = 1.0 - std::exp(-2.0 * PI * 4200.0 / sr);
     const double brLenCoeff = 1.0 - std::exp(-2.0 * PI * 5.0 / sr);
     const double bendCenterCoeff = 1.0 - std::exp(-2.0 * PI * 1.6 / sr);
     // Fast rise (~1 ms) lets slide physics respond cleanly even during 22-35 ms run shifts.
@@ -441,7 +443,7 @@ void phrase(std::vector<float>& out, int sr, const std::vector<N>& p, int bpm, c
         const float bendDepth = vibrato ? k.vibratoDepth : 0.0f;
         curves.push_back(n.points ? std::vector<float>(n.bend, n.bend + 2 * n.points)
                                   : autoBend(n.midi, n.start, live ? 64 : n.len, bendArt,
-                                             bpm, bendDepth, k.vibratoSpeed));
+                                             bpm, bendDepth, k.vibratoSpeed, vibrato ? n.vib : 0));
     }
     long long releaseAt = -1;
     double soft = 0;
@@ -836,13 +838,19 @@ void phrase(std::vector<float>& out, int sr, const std::vector<N>& p, int bpm, c
         slideScrapeHp += scrapeHpCoeff * (slideScrapeLp - slideScrapeHp);
         const double slideScrapeBand = slideScrapeLp - slideScrapeHp;
 
+        const double airSource = (0.65 * white2 + 0.35 * burst) * (1.0 + 0.30 * hairRipple);
+        airNoiseLp += airNoiseLpCoeff * (airSource - airNoiseLp);
+        airNoiseHp += airNoiseHpCoeff * (airNoiseLp - airNoiseHp);
+        const double bowAirBand = airNoiseLp - airNoiseHp;
+
         const double bowAct = std::clamp(std::fabs(speed) / 0.13, 0.0, 1.5) * std::min(1.0, force / 0.04);
+        const double airAct = std::clamp(std::fabs(speed) / 0.11, 0.0, 1.5) * std::min(1.0, force / 0.015);
         const double hit = pluck ? pluckExcitation(n.art, n.vel, since * sr, loop / os, soft, noteTechnique) : 0.0;
         const double spiccatoTap = (n.art == SPICCATO && since < 0.0045)
             ? white * 0.0085 * (0.4 + 0.6 * n.vel / 127.0) * std::sin(PI * since / 0.0045)
             : 0.0;
         const double hairIntoString = (!pluck && force > 1e-6)
-            ? rosinBand * (0.004 + 0.018 * highNorm + 0.025 * grit + 0.006 * crossCatchEnv) * bowAct * s.noise
+            ? rosinBand * (0.0045 + 0.018 * highNorm + 0.025 * grit + 0.006 * crossCatchEnv) * bowAct * s.noise
             : 0.0;
         const double stringWoundScale = 1.35 - 0.18 * currentString;
         const double fingerScrape = (!pluck && slideEnv > 0.01)
@@ -912,7 +920,7 @@ void phrase(std::vector<float>& out, int sr, const std::vector<N>& p, int bpm, c
                                             : (n.art == PONTICELLO ? (0.22 + 0.78 * rawToneScale) : rawToneScale);
 
         const double stringRegister = std::clamp((pitch - 55.0) / 38.0, 0.0, 1.0);
-        const double cut = std::clamp((11500.0 + 3600.0 * stringRegister
+        const double cut = std::clamp((12000.0 + 3600.0 * stringRegister
                                      + 2800.0 * k.brightness * (0.25 + 0.75 * level))
                                      * stringProfile.spectralCut * s.bright, 2400.0, 0.46 * sr);
         const double c = std::exp(-2.0 * PI * cut / sr);
@@ -921,11 +929,14 @@ void phrase(std::vector<float>& out, int sr, const std::vector<N>& p, int bpm, c
 
         if (!pluck && force > 1e-6) {
             const double slipW = strings[which].grip.slipping ? 1.0 : 0.55;
-            const double rosinGain = 0.014 * (1.0 + 0.55 * highNorm + 1.5 * grit * grit + 0.35 * crossCatchEnv) * slipW;
+            const double rosinGain = 0.0155 * (1.0 + 0.55 * highNorm + 1.5 * grit * grit + 0.35 * crossCatchEnv) * slipW;
             const double woodGain  = 0.028 * (1.0 + 0.45 * highNorm + 0.8 * bite);
             const double bowNoise = (rosinBand * rosinGain + woodBand * woodGain)
                                   * (1.0 + 0.75 * bite) * s.noise * bowAct * textureVariation;
-            y += bowNoise + slideScrapeBand * (0.0105 * slideEnv * slideSpeedGain * stringWoundScale * bowAct);
+            const double airArtScale = (n.art == TASTO) ? 1.25 : (n.art == SORDINO ? 0.50 : std::clamp(s.noise, 0.80, 1.45));
+            const double airGain = 0.0052 * (1.0 + 0.25 * highNorm + 0.30 * bite) * airArtScale * airAct * textureVariation;
+            y += bowNoise + bowAirBand * airGain
+               + slideScrapeBand * (0.0105 * slideEnv * slideSpeedGain * stringWoundScale * bowAct);
         }
 
         if (n.art == SORDINO) {

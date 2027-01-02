@@ -61,10 +61,10 @@ inline int bassStringIndex(int midi) {
     return selected;
 }
 
-inline std::vector<float> autoBend(int midi, int start, int len, int art, int bpm, float depth, float rate) {
+inline std::vector<float> autoBend(int midi, int start, int len, int art, int bpm, float depth, float rate, int shape = 0) {
     // Contrabass vibrato is wider and slower (~3.35-4.2 Hz) due to heavy string/hand inertia.
     const float bassRate = std::max(0.0f, rate * 0.36f);
-    return autoBend(STYLE, midi, start, len, art, bpm, depth, bassRate, 3.35);
+    return autoBend(STYLE, midi, start, len, art, bpm, depth, bassRate, 3.35, 4.4, shape);
 }
 
 inline double fingerboardGlide(double from, double to, double u, double asymPow) {
@@ -465,7 +465,7 @@ void phrase(std::vector<float>& out, int sr, const std::vector<N>& p, int bpm, c
         const float bendDepth = vibrato ? k.vibratoDepth : 0.0f;
         curves.push_back(n.points ? std::vector<float>(n.bend, n.bend + 2 * n.points)
                                   : autoBend(n.midi, n.start, live ? 64 : n.len, bendArt,
-                                             bpm, bendDepth, k.vibratoSpeed));
+                                             bpm, bendDepth, k.vibratoSpeed, vibrato ? n.vib : 0));
     }
     long long releaseAt = -1;
     double soft = 0;

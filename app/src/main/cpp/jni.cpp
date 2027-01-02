@@ -67,9 +67,11 @@ WSPO(jbyteArray, renderWav)(JNIEnv* env, jobject, jintArray notes, jint bpm, jin
                             jintArray trackEngines) {
     auto n = ints(env, notes), c = ints(env, curve), t = ints(env, trackEngines);
     auto b = floats(env, bends);
+    auto kv = floats(env, knobs);
     auto w = wspo::renderWav(n.data(), int(n.size()), bpm > 0 ? bpm : 120,
         sr > 0 ? sr : 48000, params(env, knobs), checked(b, n.size() / 9),
-        c.data(), int(c.size()), t.data(), int(t.size()));
+        c.data(), int(c.size()), t.data(), int(t.size()),
+        kv.size() > 7 ? kv.data() + 7 : nullptr, kv.size() > 7 ? int(kv.size()) - 7 : 0);
     jbyteArray out = env->NewByteArray(jsize(w.size()));
     if (out) env->SetByteArrayRegion(out, 0, jsize(w.size()), reinterpret_cast<const jbyte*>(w.data()));
     return out;

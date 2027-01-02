@@ -1,6 +1,7 @@
 // The synthesis engine: routes notes to their instrument voices, then mixes them into the shared room.
 #pragma once
 #include "instrument.h"
+#include "phrase_cache.h"
 #include "../reverb.h"
 
 namespace wspo {
@@ -45,7 +46,8 @@ inline std::vector<N> readNotes(const int* d, int count, const float* bends) {
     for (int i = 0; i + 8 < count; i += 9) {
         N note{d[i], d[i+1], d[i+2], d[i+3], d[i+4], d[i+5], d[i+6]};
         note.portamento = d[i+7];
-        note.effect = d[i+8];
+        note.effect = d[i+8] & 3;
+        note.vib = d[i+8] >> 2;
         notes.push_back(note);
         if (bends) {
             const int c = std::clamp(int(*bends++), 0, 4096);
@@ -84,7 +86,7 @@ inline std::vector<float> pitchTrace(const int* d, int count, int bpm, const Par
 inline std::vector<uint8_t> renderWav(const int* d, int count, int bpm, int sr, const Params& k,
                                       const float* bends = nullptr, const int* curve = nullptr,
                                       int curveCount = 0, const int* trackEngines = nullptr,
-                                      int trackCount = 0) {
+                                      int trackCount = 0, const float* trackKnobs = nullptr, int trackKnobCount = 0) {
     std::vector<N> notes = readNotes(d, count, bends);
     std::vector<N> supported;
     int end = 0;
@@ -100,6 +102,11 @@ inline std::vector<uint8_t> renderWav(const int* d, int count, int bpm, int sr, 
         + size_t(sr * (acoustics::space(space).rt60 * 0.8 + 0.7));
     std::vector<float> mix(frames * 2, 0.f);
 
+    PhraseCache& cache = phraseCache();
+    std::lock_guard<std::mutex> guard(cache.lock);
+    ++cache.pass;
+    std::vector<float> scratch(frames * 2, 0.f);
+
     // Each instrument gets its own dry bus and body resonator. Only the room is shared.
     for (int engineIndex = 0; engineIndex < instrumentCount(); ++engineIndex) {
         std::vector<N> line;
@@ -110,10 +117,17 @@ inline std::vector<uint8_t> renderWav(const int* d, int count, int bpm, int sr, 
 
         std::vector<float> stem(frames * 2, 0.f);
         for (auto& phrase : group(line, bpm))
-            instrument(engineIndex).render(stem, sr, phrase, bpm, k, curve, curveCount);
+            {
+            const int t = phrase[0].track;
+            const bool own = trackKnobs && t >= 0 && (t + 1) * Params::COUNT <= trackKnobCount;
+            cache.add(stem, scratch, engineIndex, sr, phrase, bpm,
+                      own ? Params::from(trackKnobs + t * Params::COUNT, Params::COUNT) : k, curve, curveCount);
+        }
         instrument(engineIndex).resonator(sr)->process(stem);
         for (size_t i = 0; i < mix.size(); ++i) mix[i] += stem[i];
     }
+
+    cache.trim();
 
     acoustics::reverb(mix, sr, space, k.reverbAmount);
     limit(mix);

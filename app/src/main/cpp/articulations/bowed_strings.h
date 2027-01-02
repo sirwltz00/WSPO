@@ -186,7 +186,15 @@ inline void resolve(std::vector<N>& v, int bpm) {
 
 // Deterministic "player" intonation as (position 0..1, cents) points: approach, drift and vibrato.
 inline std::vector<float> autoBend(const Style* styles, int midi, int start, int len, int art, int bpm,
-                                   float depth, float rate, double baseVibHz = 4.4) {
+                                   float depth, float rate, double baseVibHz = 4.4, int shape = 0) {
+    const double from = (shape & 127) / 100.0, top = ((shape >> 7) & 127) / 100.0,
+        until = ((shape >> 14) & 127) / 100.0, amount = ((shape >> 21) & 127) / 50.0;
+    auto envelope = [&](double u) {
+        if (u <= from || u >= until) return 0.0;
+        const double x = std::clamp(u < top ? (u - from) / std::max(1e-3, top - from)
+                                            : (until - u) / std::max(1e-3, until - top), 0.0, 1.0);
+        return amount * x * x * (3 - 2 * x);
+    };
     if (art == PIZZICATO || art == COLLEGNO) return {0, 0, 1, 0};
     double secs = len * 15.0 / bpm, sec = 0.17, sign = 1, drift = 0;
     Noise r{uint32_t(midi * 1009 + start * 7919 + 17)}; r(); r();
@@ -206,7 +214,7 @@ inline std::vector<float> autoBend(const Style* styles, int midi, int start, int
     while (sec < secs - 0.05) {
         drift = 0.7 * drift + 2.5 * r();
         double grow = slur ? std::clamp(0.35 + sec / 0.28, 0.0, 1.0) : std::clamp((sec - 0.12) / 0.45, 0.0, 1.0);
-        add(sec, drift + (vib ? amp * grow * (sign * (1 + 0.15 * r()) - 0.12) : 0));
+        add(sec, drift + (vib ? amp * (shape ? envelope(sec / secs) : grow) * (sign * (1 + 0.15 * r()) - 0.12) : 0));
         sec += vib ? 0.5 / (baseVibHz + 2.4 * rate) * (1 + 0.08 * r()) : 0.22;
         sign = -sign;
     }

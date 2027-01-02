@@ -22,5 +22,6 @@ struct Params {
 enum NoteEffect { EFFECT_NONE = 0, EFFECT_VIBRATO = 1, EFFECT_TREMOLO = 2 };
 // porta: -1 = context-aware Auto, 0 = Slow, 1 = Medium, 2 = Fast.
 struct N { int midi, start, len, vel, art, pan, track; const float* bend = nullptr; int points = 0; int id = 0;
-          int portamento = -1, effect = EFFECT_NONE; };
+          int portamento = -1, effect = EFFECT_NONE;
+          int vib = 0; }; // vibrato shape: 7 bits each of start, peak, end (% of note), depth (50 = normal)
 }
