@@ -15,7 +15,7 @@ enum Art { SUSTAIN, LEGATO, VIBRATO, STACCATO, SPICCATO, DETACHE, MARCATO, PIZZI
 struct Style { double att, rel, hold, accent, vib, beta, press, bright, noise, ring; };
 // Values every bowed instrument must set for itself.
 struct Technique {
-    double spiccatoContact, heldStaccato, tremoloHz, trillHz, pizzPoint, colLegnoPoint, pluckLevel, pizzDecay, lowestHz;
+    double spiccatoContact, heldStaccato, tremoloHz, trillHz, pizzPoint, colLegnoPoint, pluckLevel, pizzDecay, lowestHz, bowSeconds;
 };
 inline bool isPlucked(int art) { return art == PIZZICATO || art == COLLEGNO; }
 inline bool crossesString(int semitones, float portamento) { return semitones > 5 && portamento < 0.7f; }
@@ -51,8 +51,8 @@ inline double smootherStep(double x) {
 }
 inline double bowStopTime(int art, const Style& s, double dur, bool held, bool released, double releasedAt,
                           const Technique& t) {
-    return art == SPICCATO ? t.spiccatoContact : !held ? dur * s.hold : art == STACCATO ? t.heldStaccato
-           : released ? releasedAt : 1e9;
+    return art == SPICCATO ? t.spiccatoContact : art == STACCATO ? t.heldStaccato + 0.05   // bow stays, then lifts
+           : !held ? dur * s.hold : released ? releasedAt : 1e9;
 }
 inline double bowEnvelope(int art, const Style& s, double attack, int vel, double age, double since,
                           double stopAt, bool lifted, const Technique& t) {
@@ -61,6 +61,33 @@ inline double bowEnvelope(int art, const Style& s, double attack, int vel, doubl
     if (lifted) env *= std::max(0.0, 1 - (since - stopAt) / s.rel);
     if (art == SPICCATO) env = since < t.spiccatoContact ? std::sin(PI * since / t.spiccatoContact) : 0;  // one bounce
     return env;
+}
+// Below this Portamento setting a slur is a clean finger change; above it the finger slides.
+inline bool cleanSlur(float portamento) { return portamento < 0.025f; }
+// What the right arm does during each stroke: bow speed (negative = the other direction) and weight.
+struct Stroke { double speed, force; };
+inline Stroke bowStroke(int art, double since, double dur, const Technique& t) {
+    const double u = dur > 0 ? std::min(1.0, since / dur) : 1.0;
+    auto burst = [&](double tau) { return std::exp(-since / tau); };
+    switch (art) {
+        case DETACHE:    return {1 + 0.45 * burst(0.07) - 0.35 * u * u, 1 + 0.3 * burst(0.03)};   // travels, then eases
+        case MARCATO:    return {1 + 1.0 * burst(0.08) - 0.3 * u, 1 + 1.4 * burst(0.022)};        // pinch, release, lighten
+        case STACCATO:   return {since < t.heldStaccato ? 1 + 0.9 * burst(0.03) : 0.0, 1 + 1.4 * burst(0.015)};  // stopped bow
+        case SPICCATO:   return {1.4, 0.65};                                       // fast, light, bouncing
+        case RUNS:       return {1 + 0.25 * burst(0.03), 1 + 0.35 * burst(0.015)};  // each finger speaks
+        case TASTO:      return {1.35, 0.55};                                      // airy flautando
+        case PONTICELLO: return {1.0, 0.75};                                       // glassy upper partials
+        case SORDINO:    return {0.9, 0.85};
+        case TREMOLO:    return {1.0, 1 + 0.5 * std::fabs(std::cos(2 * PI * t.tremoloHz * since + 0.4))};
+        case TRILL:      return {1.05, 1.0};
+        default: break;
+    }
+    // Long notes: the bow runs out and changes direction.
+    const int bow = int(since / t.bowSeconds);
+    const double into = since - bow * t.bowSeconds;
+    double turn = std::min(1.0, (t.bowSeconds - into) / 0.045);
+    if (bow > 0) turn = std::min(turn, into / 0.045);
+    return {(bow & 1 ? -turn : turn), 1 + 0.25 * burst(0.05)};
 }
 inline double accentShape(const Style& s, double since) { return 1 + s.accent * std::exp(-since / 0.045); }
 inline double phraseSwell(double dur, double since) {
@@ -113,6 +140,8 @@ inline std::vector<float> autoBend(const Style* styles, int midi, int start, int
     double secs = len * 15.0 / bpm, sec = 0.17, sign = 1, drift = 0;
     Noise r{uint32_t(midi * 1009 + start * 7919 + 17)}; r(); r();
     std::vector<float> p = {0.f, art == LEGATO || art == RUNS ? -2.f : float(-9 + 5 * r())};
+    const bool slur = art == LEGATO || art == RUNS;
+    if (slur) { p[1] = 0; sec = 0.07; }   // the vibrating hand carries over a slur
     auto add = [&](double at, double cents) {
         double t = at / secs;
         if (t > p[p.size() - 2] + 0.005 && t < 0.97) { p.push_back(float(t)); p.push_back(float(cents)); }
@@ -122,7 +151,7 @@ inline std::vector<float> autoBend(const Style* styles, int midi, int start, int
     bool vib = amp > 0.5 && secs > 0.35;
     while (sec < secs - 0.05) {
         drift = 0.7 * drift + 2.5 * r();
-        double grow = std::clamp((sec - 0.12) / 0.45, 0.0, 1.0);
+        double grow = slur ? std::clamp(0.45 + sec / 0.25, 0.0, 1.0) : std::clamp((sec - 0.12) / 0.45, 0.0, 1.0);
         add(sec, drift + (vib ? amp * grow * (sign * (1 + 0.15 * r()) - 0.12) : 0));
         sec += vib ? 0.5 / (4.4 + 2.4 * rate) * (1 + 0.08 * r()) : 0.22;
         sign = -sign;

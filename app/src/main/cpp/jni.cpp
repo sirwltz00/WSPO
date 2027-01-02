@@ -53,3 +53,17 @@ Java_com_waltzeria_wspo_MainActivity_controls(JNIEnv* env, jobject, jfloatArray 
 }
 extern "C" JNIEXPORT void JNICALL
 Java_com_waltzeria_wspo_MainActivity_stopLive(JNIEnv*, jobject) { live.stop(); }
+extern "C" JNIEXPORT jfloatArray JNICALL
+Java_com_waltzeria_wspo_MainActivity_pitchTrace(JNIEnv* env, jobject, jintArray notes, jint bpm, jfloatArray knobs,
+                                                jfloatArray bends) {
+    std::vector<jint> n(env->GetArrayLength(notes));
+    std::vector<float> b(env->GetArrayLength(bends));
+    float k[10] = {};
+    env->GetIntArrayRegion(notes, 0, jsize(n.size()), n.data());
+    env->GetFloatArrayRegion(bends, 0, jsize(b.size()), b.data());
+    env->GetFloatArrayRegion(knobs, 0, 10, k);
+    auto p = wspo::pitchTrace(n.data(), int(n.size()), bpm, k, b.empty() ? nullptr : b.data());
+    jfloatArray out = env->NewFloatArray(jsize(p.size()));
+    if (out) env->SetFloatArrayRegion(out, 0, jsize(p.size()), p.data());
+    return out;
+}

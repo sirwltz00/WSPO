@@ -15,7 +15,7 @@ const Style STYLE[15] = {
     {.09,.14,1,0,.7,.28,.75,.3,.6,.95}};
 
 constexpr double BODY_GAIN = 0.68, FORCE_LO = 0.05, HIGH_EASE = 0.9;
-constexpr Technique VIOLIN_TECHNIQUE = {0.075, 0.14, 6.5, 7.5, 0.13, 0.06, 0.34, 1.3, 196};
+constexpr Technique VIOLIN_TECHNIQUE = {0.06, 0.09, 6.5, 7.5, 0.13, 0.06, 0.34, 1.3, 196, 3.2};
 
 // Distinct open-string identities. The chosen string is the highest open string
 // that can play the pitch within a practical two-octave stopped range. This is a
@@ -206,6 +206,17 @@ struct Friction {
 struct String {
     Delay neck, bridge, twistNeck, twistBridge; double lp = 0; Friction grip;
     double torsionShare = 0.25;
+    // A finger drops or lifts: the same vibration carries on at the new string length.
+    static void stretch(Delay& d, double from, double to) {
+        const Delay old = d;
+        const int count = std::min(4000, int(to) + 8);
+        for (int i = 1; i <= count; ++i) d.b[(d.w - i) & 4095] = old.read(std::max(1.0, i * from / to));
+    }
+    void retune(double from, double to, double beta) {
+        stretch(neck, from * (1 - beta), to * (1 - beta)); stretch(bridge, from * beta, to * beta);
+        stretch(twistNeck, from * (1 - beta) / 5.2, to * (1 - beta) / 5.2);
+        stretch(twistBridge, from * beta / 5.2, to * beta / 5.2);
+    }
     double run(double loop, double beta, double pole, double gain, double bow, double force,
                double noise, double hit) {
         double in = bridge.read(loop * beta);
@@ -229,7 +240,7 @@ struct String {
 struct Offline { int push(float, float) { return 0; } double expression() const { return -1; } };
 template <class Live = Offline>
 void phrase(std::vector<float>& out, int sr, const std::vector<N>& p, int bpm, const float* k,
-                   const int* curve, int curveCount, Live* live = nullptr) {
+                   const int* curve, int curveCount, Live* live = nullptr, std::vector<float>* trace = nullptr) {
     auto at = [&](int step) { return size_t((long long)step * sr * 15 / bpm); };
     size_t begin = at(p[0].start), total = at(p.back().start + p.back().len) + sr * 6 / 10, i = 0;
     String strings[2]; int which = 0;
@@ -240,6 +251,8 @@ void phrase(std::vector<float>& out, int sr, const std::vector<N>& p, int bpm, c
     double level = -1, tone = 0, low = 0, hiss = 0, drift = 0,
            loop = 0, ringLoop = 0, pan = p[0].pan;
     bool ringing = false;
+    double tail = 0, tailFade = 1, lastBeta = 0.15, mute = 0;
+    size_t changed = 0; bool crossed = false;
 
     // Small, repeatable performance differences: bow speed +/-10%, bow pressure
     // +/-5%, bow contact point +/-0.004, and a restrained texture variation.
@@ -268,28 +281,27 @@ void phrase(std::vector<float>& out, int sr, const std::vector<N>& p, int bpm, c
     for (int c = 0; c + 2 < curveCount; c += 3) if (curve[c] == p[0].track) expr.push_back({at(curve[c+1]), curve[c+2]});
     size_t e = 0;
     double cents = curves[0][1], bend = cents, express = expr.empty() ? 1.0 : expr[0].second / 96.0;
-    for (size_t t = begin; t < total && (live || 2 * t + 1 < out.size()); ++t) {
+    for (size_t t = begin; t < total && (live || trace || 2 * t + 1 < out.size()); ++t) {
         while (i + 1 < p.size() && t >= at(p[i + 1].start)) {
-            const int jump = std::abs(p[i + 1].midi - p[i].midi);
             ++i;
-            const bool changesString = violinStringIndex(p[i + 1].midi) != violinStringIndex(p[i].midi);
-            if (changesString && k[7] < 0.7f) { // preserve the old string while the bow transfers
-                ringLoop = loop; ringing = true; which ^= 1; strings[which] = String();
-            }
+            const int jump = std::abs(p[i].midi - p[i - 1].midi);
+            crossed = violinStringIndex(p[i].midi) != violinStringIndex(p[i - 1].midi);
             pitchFrom = pitch;
             pitchTo = p[i].midi;
             pitchTransitionStart = t;
-            if (p[i].art == LEGATO) {
-                // Optional, eased portamento on top of the connected slur. A seeded
-                // +/-10% time variation prevents identical mechanical slides.
-                const uint32_t seed = uint32_t(p[i].midi + 3) * 2654435761u
-                                    ^ uint32_t(p[i].start + 7) * 2246822519u;
-                Noise portamentoRandom{seed};
-                const double jitter = 0.90 + 0.20 * (0.5 * (portamentoRandom() + 1.0));
-                pitchTransitionFrames = legatoTransitionTime(jump, k[7], jitter) * sr;
-            } else {
-                pitchTransitionFrames = 0.0;
+            if (cleanSlur(k[7])) {   // no slide: retune the vibrating string, let the old note ring over it
+                if (!trace && loop > 0) {
+                    strings[1 - which] = strings[which]; ringLoop = loop; ringing = true;
+                    tail = crossed ? 0.8 : 0.4;
+                    tailFade = std::exp(-1.0 / (sr * (crossed ? 0.09 : 0.022)));
+                    strings[which].retune(loop, loop * std::pow(2.0, (pitch - pitchTo) / 12), lastBeta);
+                    changed = t;
+                }
                 pitch = pitchTo;
+                pitchTransitionFrames = 0.0;
+            } else {
+                Noise vary{uint32_t(p[i].midi + 3) * 2654435761u ^ uint32_t(p[i].start + 7) * 2246822519u};
+                pitchTransitionFrames = legatoTransitionTime(jump, k[7], 1.0 + 0.1 * vary()) * sr;
             }
             varyGesture(p[i]);
         }
@@ -327,11 +339,18 @@ void phrase(std::vector<float>& out, int sr, const std::vector<N>& p, int bpm, c
             if (progress > 0.0 && progress < 1.0)
                 pitch += 0.012 * std::sin(PI * std::clamp(progress, 0.0, 1.0));
             if (progress >= 1.0) { pitch = pitchTo; pitchTransitionFrames = 0.0; }
-        } else if (i == 0 || n.art != LEGATO) pitch = goal;
+        } else pitch = goal;
         double length = dur > 0 ? dur : 1;
         if ((t & 31) == 0) cents = curveAt(curves[i].data(), int(curves[i].size() / 2), live ? (since < 8 ? since : 4 + std::fmod(since - 4, 4.0)) / 8 : std::min(1.0, since / length));
         bend += (cents - bend) * 0.004;
-        double f = 440.0 * std::pow(2.0, (pitch + bend / 100 - 69) / 12.0);
+        const double tension = n.art == PIZZICATO ? 0.12 * std::exp(-since / 0.035) : 0.0;   // a pluck starts sharp
+        double f = 440.0 * std::pow(2.0, (pitch + tension + bend / 100 - 69) / 12.0);
+        if (trace) {   // the pitch this voice really plays, for the piano roll
+            if ((t - begin) % 480 == 0 && t < at(p.back().start + p.back().len)) {
+                trace->push_back(float(double(t) / sr)); trace->push_back(float(pitch + tension + bend / 100));
+            }
+            continue;
+        }
         while (e + 1 < expr.size() && expr[e + 1].first <= t) ++e;
         double x = expr.empty() ? 96 : expr[e].second;
         if (e + 1 < expr.size() && t > expr[e].first)
@@ -344,9 +363,10 @@ void phrase(std::vector<float>& out, int sr, const std::vector<N>& p, int bpm, c
                                     double(releaseAt - (long long)at(n.start)) / sr, noteTechnique);
         bool lifted = last && since > stopAt;
         double env = bowEnvelope(n.art, s, STYLE[p[0].art].att, n.vel, age, since, stopAt, lifted, noteTechnique);
-        double accent = accentShape(s, since), swell = phraseSwell(dur, since), dip = fingerChange(slurred, since);
+        const Stroke stroke = bowStroke(n.art, since, dur, noteTechnique);
+        double swell = phraseSwell(dur, since), dip = fingerChange(slurred, since);
         double rock = 1 + std::clamp(0.017 * bend, -0.25, 0.25);   // the vibrating finger rocks
-        double speed = rock * (0.03 + 0.17 * level) * env * accent * swell * dip * (1 + 3 * drift)
+        double speed = rock * (0.03 + 0.17 * level) * env * stroke.speed * swell * dip * (1 + 3 * drift)
                      * bowSpeedVariation;
         speed *= bowReversal(n.art, since, noteTechnique);
         // Bow force is compensated against the current speed and contact point.
@@ -355,7 +375,7 @@ void phrase(std::vector<float>& out, int sr, const std::vector<N>& p, int bpm, c
                     * stringProfile.bowPosition * (1 + std::clamp(4 * drift, -0.12, 0.12));
         double force = pluck ? 0 : (FORCE_LO + 0.6 * k[4]) * s.press * stringProfile.bowPressure
                        * (0.03 + 0.17 * level) / (0.85 * beta)
-                       * env * (1 + 0.5 * s.accent * std::exp(-since / 0.03)) * bowForceVariation
+                       * env * stroke.force * bowForceVariation
                        * std::pow(std::min(1.0, 600 / f), HIGH_EASE);
         double bite = slurred ? 0.3 * std::exp(-since / 0.01) : (0.5 + s.accent) * std::exp(-age / 0.02);
         // Clean up to the middle of the Bow pressure knob; above it the bow digs in and grinds.
@@ -373,8 +393,15 @@ void phrase(std::vector<float>& out, int sr, const std::vector<N>& p, int bpm, c
         loop = sr / f - std::atan2(pole * std::sin(o), 1 - pole * std::cos(o)) / o;
         double hit = pluck ? pluckExcitation(n.art, n.vel, since * sr, loop, soft, noteTechnique) : 0;
         double ring = pluck ? pluckRing(n.art, f, noteTechnique) : s.ring;
-        double y = strings[which].run(loop, beta, pole, pluck || lifted ? ring : 0.97, speed, force, grain, hit);
-        if (ringing) y += strings[1 - which].run(ringLoop, beta, pole, 0.975, 0, 0, 0, 0);
+        lastBeta = beta;
+        const double sinceChange = changed ? double(t - changed) / sr : 1.0;
+        if (sinceChange < 0.002) hit += white * 0.004 * level;   // fingertip striking the string
+        double y = strings[which].run(loop, beta, pole, pluck || lifted ? ring : sinceChange < 0.007 ? 0.93 : 0.97, speed, force, grain, hit);
+        if (ringing) {
+            if (crossed) y *= 1 - 0.55 * std::exp(-sinceChange / 0.012);   // bow rolls onto the new string
+            y += tail * strings[1 - which].run(ringLoop, beta, pole, 0.975, 0, 0, 0, 0);
+            tail *= tailFade;
+        }
 
         // Register-dependent string damping: the G/D region stays rounder, while
         // the upper A/E register retains a little more upper partial energy.
@@ -387,6 +414,8 @@ void phrase(std::vector<float>& out, int sr, const std::vector<N>& p, int bpm, c
         tone = (1 - c) * y + c * tone;
         low += 0.11 * (tone - low);
         y = n.art == PONTICELLO ? 1.6 * (tone - 0.7 * low) : tone;
+        if (n.art == SORDINO) { mute += 0.29 * (y - mute); y = 1.35 * mute; }   // bridge mute
+        if (n.art == COLLEGNO && since < 0.004) y += white * 0.15 * n.vel / 127.0;   // wood on string
         if (!pluck) {
             const double slipTexture = strings[which].grip.slipping ? 1.0 : 0.38;
             y += (white - hiss) * speed * (0.0015 + 0.009 * grit * grit)

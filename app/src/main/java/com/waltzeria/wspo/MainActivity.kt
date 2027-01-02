@@ -432,7 +432,7 @@ class MainActivity : ComponentActivity() {
                 .put("expr", JSONArray(c.expr.flatMap { listOf(it.key, it.value) })))
         }
         val json = JSONObject().put("schema", 2).put("tempo", bpm).put("tracks", tracks)
-            .put("muted", JSONArray(silent.toList())).put("instrument", instrument.id).put("violin", JSONArray(knobs.map { it.toDouble() })).put("space", space).put("clips", list)
+            .put("muted", JSONArray(silent.toList())).put("instrument", instrument.id).put("porta", 1).put("violin", JSONArray(knobs.map { it.toDouble() })).put("space", space).put("clips", list)
         runCatching {
             val tmp = File(dir("Projects"), "$name.tmp")
             tmp.writeText(json.toString())
@@ -447,8 +447,10 @@ class MainActivity : ComponentActivity() {
         bpm = json.optInt("tempo", 120).coerceIn(40, 240)
         tracks = json.optInt("tracks", 1).coerceAtLeast(1)
         space = json.optInt("space", 0)
+        val oldSlide = !json.has("porta")
         val sound = json.optJSONArray("violin")
         DEFAULTS.forEachIndexed { i, d -> knobs[i] = (sound?.optDouble(i, d.toDouble()) ?: d.toDouble()).toFloat() }
+        if (oldSlide) knobs[7] = 0f   // earlier projects stored a slide by default
         val m = json.optJSONArray("muted") ?: JSONArray()
         silent = (0 until m.length()).map { m.getInt(it) }.toSet()
         clips.clear()
@@ -1261,6 +1263,14 @@ class MainActivity : ComponentActivity() {
     private fun Editor(modifier: Modifier) {
         val density = LocalDensity.current
         val measurer = rememberTextMeasurer(64)
+        // recomputed by the engine whenever a note, its pitch line or a playing control changes
+        val trace by remember {
+            derivedStateOf {
+                pitchTrace(notes.flatMap { listOf(it.midi, it.start + offset, it.len, it.vel, it.art, 64, 0) }.toIntArray(),
+                    bpm, knobs.toFloatArray() + space.toFloat(),
+                    notes.flatMap { listOf((it.bend.size / 2).toFloat()) + it.bend }.toFloatArray())
+            }
+        }
         Box(modifier) {
             Canvas(Modifier.fillMaxSize().onSizeChanged { viewW = it.width }.pointerInput(Unit) { editorGestures() }) {
                 val keys = KEYS.toPx()
@@ -1288,42 +1298,25 @@ class MainActivity : ComponentActivity() {
                         val grip = left + it.len * cw - 8
                         drawLine(Black, Offset(grip, up + 7), Offset(grip, up + rh - 7), 3f)
                     }
-                    val info = slurInfo()
-                    val from = info.copyOfRange(0, notes.size)
-                    // articulation and length as the engine plays them
-                    val shown = notes.mapIndexed { i, n -> n.copy(art = info[notes.size + i]) }.toMutableList()
-                    from.forEachIndexed { i, j -> if (j >= 0) shown[j] = shown[j].copy(len = notes[i].start - notes[j].start) }
-                    fun pitchY(n: Note, t: Float) = y(n.midi) + rh / 2 - curveAt(bendOf(n), t) / 100f * rh
-                    val stroke = if (pitchTool > 0) 4f else 2f
-                    shown.forEachIndexed { i, it ->
-                        val left = x(it.start.toFloat())
-                        val width = it.len * cw
-                        if (left < size.width && left + width > keys) {
-                            val points = bendOf(it)
-                            val middle = y(it.midi) + rh / 2
-                            val path = Path()
-                            var px = 0f
-                            while (px <= width) {
-                                val py = middle - curveAt(points, px / width) / 100f * rh
-                                if (px == 0f) path.moveTo(left, py) else path.lineTo(left + px, py)
-                                px += 4f
-                            }
-                            drawPath(path, Color.White, style = Stroke(stroke))
-                            if (pitchTool == 2 && notes[i] in selected) for (k in points.indices step 2)
-                                drawCircle(Ice, 6.dp.toPx(),
-                                    Offset(left + points[k] * width, middle - points[k + 1] / 100f * rh))
-                        }
-                        val j = from[i]
-                        if (j >= 0) { // the finger change (or slide) between slurred notes
-                            val glide = 0.0025f + 0.12f * knobs[7] * knobs[7] * knobs[7]
-                            val half = max(3f, glide * bpm / 15f * cw)
-                            val a = pitchY(shown[j], 1f)
-                            val b = pitchY(it, 0f)
-                            val join = Path().apply {
-                                moveTo(left - half, a); cubicTo(left, a, left, b, left + half, b)
-                            }
-                            drawPath(join, Color.White, style = Stroke(stroke))
-                        }
+                    // one line per slurred phrase, exactly the pitch the engine plays
+                    val line = Path()
+                    var lastTime = -1f
+                    var broken = true
+                    for (n in 0 until trace.size step 2) {
+                        val time = trace[n]
+                        if (time.isNaN()) { broken = true; continue }
+                        val px = x(time * bpm / 15f - offset)
+                        val py = top + (HIGH - trace[n + 1]) * rh - panY + rh / 2
+                        val joins = lastTime >= 0 && time >= lastTime - 0.03f && time - lastTime < 0.07f
+                        if (broken && !joins) line.moveTo(px, py) else line.lineTo(px, py)
+                        broken = false
+                        lastTime = time
+                    }
+                    drawPath(line, Color.White, style = Stroke(if (pitchTool > 0) 4f else 2f))
+                    if (pitchTool == 2) notes.filter { it in selected }.forEach {
+                        val points = bendOf(it)
+                        for (j in points.indices step 2) drawCircle(Ice, 6.dp.toPx(), Offset(
+                            x(it.start + points[j] * it.len), y(it.midi) + rh / 2 - points[j + 1] / 100f * rh))
                     }
                     notes.forEach {
                         if (it.art in 0..14) { // manual articulation, attached to its note
@@ -1383,6 +1376,7 @@ class MainActivity : ComponentActivity() {
     private external fun noteExpression(voice: Int, value: Float)
     private external fun controls(knobs: FloatArray)
     private external fun stopLive()
+    private external fun pitchTrace(notes: IntArray, bpm: Int, knobs: FloatArray, bends: FloatArray): FloatArray
     private fun liveKnobs() = knobs.toFloatArray() + space.toFloat()
 
     @Composable

@@ -23,16 +23,30 @@ inline void hold(int midi, int vel, int art, int sr, const float* k, std::functi
     instrument().perform(sr, n, k, live);
 }
 
+inline std::vector<N> readNotes(const int* d, int count, const float* bends) {
+    std::vector<N> notes;
+    for (int i = 0; i + 6 < count; i += 7) {
+        notes.push_back({d[i], d[i+1], d[i+2], d[i+3], d[i+4], d[i+5], d[i+6]});
+        if (bends) { int c = int(*bends++); notes.back().bend = bends; notes.back().points = c; bends += 2 * c; }
+    }
+    return notes;
+}
+// Played pitch as (seconds, midi) pairs every 10 ms; a NaN pair ends each slurred line.
+inline std::vector<float> pitchTrace(const int* d, int count, int bpm, const float* k, const float* bends) {
+    std::vector<N> notes = readNotes(d, count, bends);
+    std::vector<float> out, none;
+    for (auto& p : group(notes, bpm)) {
+        instrument().render(none, 48000, p, bpm, k, nullptr, 0, &out);
+        out.push_back(NAN); out.push_back(NAN);
+    }
+    return out;
+}
+
 // data: {midi, startStep, lengthSteps, velocity, articulation, pan, track}*
 // k: dynamics, expression, vibrato depth, vibrato speed, pressure, position, brightness, glide, room
 inline std::vector<uint8_t> renderWav(const int* d, int count, int bpm, int sr, const float* k,
                                       const float* bends = nullptr, const int* curve = nullptr, int curveCount = 0) {
-    std::vector<N> notes;
-    for (int i = 0; i + 6 < count; i += 7)
-        {
-        notes.push_back({d[i], d[i+1], d[i+2], d[i+3], d[i+4], d[i+5], d[i+6]});
-        if (bends) { int c = int(*bends++); notes.back().bend = bends; notes.back().points = c; bends += 2 * c; }
-    }
+    std::vector<N> notes = readNotes(d, count, bends);
     std::vector<std::vector<N>> phrases = group(notes, bpm);
     int end = 0;
     for (auto& n : notes) end = std::max(end, n.start + n.len);

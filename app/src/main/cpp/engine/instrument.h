@@ -14,7 +14,8 @@ struct Instrument {
     virtual ~Instrument() = default;
     virtual std::unique_ptr<Resonator> resonator(int sr) const = 0;   // the instrument's body
     virtual void render(std::vector<float>& bus, int sr, const std::vector<N>& line, int bpm, const float* k,
-                        const int* curve, int curveCount) const = 0;  // offline
+                        const int* curve, int curveCount,
+                        std::vector<float>* trace = nullptr) const = 0;  // offline; trace = pitch only
     virtual void perform(int sr, const std::vector<N>& line, const float* k, Sink& out) const = 0;   // live
 };
 struct Violin : Instrument {
@@ -25,7 +26,9 @@ struct Violin : Instrument {
     };
     std::unique_ptr<Resonator> resonator(int sr) const override { return std::make_unique<Wood>(sr); }
     void render(std::vector<float>& bus, int sr, const std::vector<N>& line, int bpm, const float* k,
-                const int* curve, int curveCount) const override { phrase(bus, sr, line, bpm, k, curve, curveCount); }
+                const int* curve, int curveCount, std::vector<float>* trace) const override {
+        phrase(bus, sr, line, bpm, k, curve, curveCount, static_cast<Offline*>(nullptr), trace);
+    }
     void perform(int sr, const std::vector<N>& line, const float* k, Sink& out) const override {
         std::vector<float> none;
         phrase(none, sr, line, 120, k, nullptr, 0, &out);
