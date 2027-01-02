@@ -753,7 +753,9 @@ void phrase(std::vector<float>& out, int sr, const std::vector<N>& p, int bpm, c
 
         const double dispA = std::clamp(stringProfile.dispersion * (1.0 + 0.040 * stoppedCont), -0.35, -0.02);
         // Wolf coupling intensifies subtly with string impedance and firm bow weight near F3 (~174.6 Hz).
-        const double wolfKappa = stringProfile.wolfKappa * (0.75 + 0.50 * std::clamp(k.bowPressure, 0.0, 1.0));
+        const double wolfKappa = stringProfile.wolfKappa *
+        (0.75 + 0.50 * std::clamp(
+        static_cast<double>(k.bowPressure), 0.0, 1.0));
 
         const double w = 2.0 * PI * f / ssr;
         const double tauNut = std::atan2(poleNut * std::sin(w), 1.0 - poleNut * std::cos(w)) / w;
