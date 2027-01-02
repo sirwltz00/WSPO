@@ -22,20 +22,20 @@ struct Technique {
 };
 inline bool isPlucked(int art) { return art == PIZZICATO || art == COLLEGNO; }
 inline bool crossesString(int semitones, float portamento) { return semitones > 5 && portamento < 0.7f; }
+inline double smootherStep(double x) {
+    x = std::clamp(x, 0.0, 1.0);
+    return x * x * x * (x * (x * 6.0 - 15.0) + 10.0);
+}
 inline double trillOffset(int art, double since, const Technique& t) {
     if (art != TRILL) return 0.0;
     // Alternate the upper note with short eased finger changes instead of a hard
     // square-wave semitone jump. This keeps trills articulated without sounding gated.
     const double phase = std::fmod(std::max(0.0, since) * t.trillHz, 1.0);
-    constexpr double edge = 0.035;
-    auto ease = [](double x) {
-        x = std::clamp(x, 0.0, 1.0);
-        return x * x * (3.0 - 2.0 * x);
-    };
+    constexpr double edge = 0.042;
     if (phase < 0.5 - edge) return 0.0;
-    if (phase < 0.5 + edge) return 2.0 * ease((phase - (0.5 - edge)) / (2.0 * edge));
+    if (phase < 0.5 + edge) return 2.0 * smootherStep((phase - (0.5 - edge)) / (2.0 * edge));
     if (phase < 1.0 - edge) return 2.0;
-    return 2.0 * (1.0 - ease((phase - (1.0 - edge)) / (2.0 * edge)));
+    return 2.0 * (1.0 - smootherStep((phase - (1.0 - edge)) / (2.0 * edge)));
 }
 // Legato is a connected bow gesture. The note-level Auto/Slow/Medium/Fast choice
 // supplies a glide amount; variation is bounded to +/-10% so repeated transitions
@@ -50,10 +50,12 @@ inline double legatoTransitionTime(int semitones, float portamento, double varia
 // Auto scales the glide from the destination note's duration and pitch distance.
 // Short notes start around 25%, sustained notes approach 50%, and large jumps
 // deliberately sit in the 35-40% range. Explicit presets override the estimate.
+// Auto runs stay clean finger articulations unless an explicit slide preset is chosen.
 inline float portamentoAmount(const N& from, const N& to, int bpm) {
     if (to.portamento == 0) return 0.65f; // Slow
     if (to.portamento == 1) return 0.45f; // Medium
     if (to.portamento == 2) return 0.25f; // Fast
+    if (to.art == RUNS) return 0.0f;
     const double seconds = std::max(0, to.len) * 15.0 / std::max(40, bpm);
     const double duration = std::clamp((seconds - 0.55) / 0.85, 0.0, 1.0);
     double amount = 0.25 + 0.25 * duration;
@@ -61,21 +63,29 @@ inline float portamentoAmount(const N& from, const N& to, int bpm) {
     if (jump >= 7) amount = std::clamp(0.35 + 0.005 * (jump - 7), 0.35, 0.40);
     return float(amount);
 }
-inline double smootherStep(double x) {
-    x = std::clamp(x, 0.0, 1.0);
-    return x * x * x * (x * (x * 6.0 - 15.0) + 10.0);
+inline double staccatoActiveTime(double dur, const Technique& t) {
+    return dur > 0.02 ? std::min(t.heldStaccato, std::max(0.045, dur * 0.68)) : t.heldStaccato;
 }
 inline double bowStopTime(int art, const Style& s, double dur, bool held, bool released, double releasedAt,
                           const Technique& t) {
-    return art == SPICCATO ? t.spiccatoContact : art == STACCATO ? t.heldStaccato + 0.05   // bow stays, then lifts
+    return art == SPICCATO ? t.spiccatoContact
+           : art == STACCATO ? staccatoActiveTime(dur, t) + 0.014
            : !held ? dur * s.hold : released ? releasedAt : 1e9;
 }
 inline double bowEnvelope(int art, const Style& s, double attack, int vel, double age, double since,
                           double stopAt, bool lifted, const Technique& t) {
+    if (art == SPICCATO) {
+        if (since >= t.spiccatoContact) return 0.0;
+        const double u = std::clamp(since / std::max(0.01, t.spiccatoContact), 0.0, 1.0);
+        // Asymmetric bounce arch: decisive elastic compression peaking early, tapering smoothly to liftoff.
+        return std::pow(std::sin(PI * u), 0.65) * (1.16 - 0.34 * u);
+    }
     double env = std::min(1.0, age / (attack * (1 + std::max(0.0, (75.0 - vel) / 25))));
     env = env * env * (3 - 2 * env);
-    if (lifted) env *= std::max(0.0, 1 - (since - stopAt) / s.rel);
-    if (art == SPICCATO) env = since < t.spiccatoContact ? std::sin(PI * since / t.spiccatoContact) : 0;  // one bounce
+    if (lifted) {
+        const double r = std::clamp((since - stopAt) / std::max(0.008, s.rel), 0.0, 1.0);
+        env *= 1.0 - r * r * (3.0 - 2.0 * r);
+    }
     return env;
 }
 // Below this Portamento setting a slur is a clean finger change; above it the finger slides.
@@ -86,40 +96,62 @@ inline Stroke bowStroke(int art, double since, double dur, const Technique& t) {
     const double u = dur > 0 ? std::min(1.0, since / dur) : 1.0;
     auto burst = [&](double tau) { return std::exp(-since / tau); };
     switch (art) {
-        case DETACHE:    return {1 + 0.45 * burst(0.07) - 0.35 * u * u, 1 + 0.3 * burst(0.03)};   // travels, then eases
-        case MARCATO:    return {1 + 1.0 * burst(0.08) - 0.3 * u, 1 + 1.4 * burst(0.022)};        // pinch, release, lighten
-        case STACCATO:   return {since < t.heldStaccato ? 1 + 0.9 * burst(0.03) : 0.0, 1 + 1.4 * burst(0.015)};  // stopped bow
-        case SPICCATO:   return {1.4, 0.65};                                       // fast, light, bouncing
-        case RUNS:       return {1 + 0.25 * burst(0.03), 1 + 0.35 * burst(0.015)};  // each finger speaks
+        case DETACHE:    return {(1.0 + 0.38 * burst(0.06)) * (1.0 - 0.42 * u * u), 1.0 + 0.32 * burst(0.025) - 0.12 * u * u};
+        case MARCATO:    return {1.0 + 0.85 * burst(0.07) - 0.28 * u, 1.0 + 0.85 * burst(0.020) - 0.18 * u};
+        case STACCATO: {
+            const double active = staccatoActiveTime(dur, t);
+            const double decelStart = std::max(0.012, active - 0.024);
+            double spdStop = 1.0;
+            if (since >= active) spdStop = 0.0;
+            else if (since > decelStart) {
+                const double d = (since - decelStart) / (active - decelStart);
+                spdStop = 1.0 - d * d * (3.0 - 2.0 * d);
+            }
+            const double frcTail = since > decelStart
+                ? 1.0 - 0.45 * std::clamp((since - decelStart) / std::max(0.012, active + 0.014 - decelStart), 0.0, 1.0)
+                : 1.0;
+            return {(1.0 + 0.80 * burst(0.028)) * spdStop, (1.0 + 1.05 * burst(0.016)) * frcTail};
+        }
+        case SPICCATO: {
+            // Bow drops onto the string already in horizontal motion, gripping early before rebounding off.
+            const double su = std::clamp(since / std::max(0.01, t.spiccatoContact), 0.0, 1.0);
+            return {1.15 + 0.45 * std::sin(PI * su), 0.92 + 0.52 * burst(0.014) - 0.30 * su};
+        }
+        case RUNS:       return {1.0 + 0.16 * burst(0.025), 1.0 + 0.24 * burst(0.014)};
         case TASTO:      return {1.35, 0.55};                                      // airy flautando
-        case PONTICELLO: return {1.0, 0.75};                                       // glassy upper partials
+        case PONTICELLO: return {1.22, 0.58};                                      // fast light bow near bridge for glassy partials
         case SORDINO:    return {0.9, 0.85};
-        case TREMOLO:    return {1.0, 1 + 0.5 * std::fabs(std::cos(2 * PI * t.tremoloHz * since + 0.4))};
-        case TRILL:      return {1.05, 1.0};
+        case TREMOLO: {
+            // Align bow weight with active stroke velocity and ease slightly through direction turns.
+            const double ph = 2.0 * PI * t.tremoloHz * since + 0.4;
+            return {1.0, 0.78 + 0.40 * std::fabs(std::sin(ph))};
+        }
+        case TRILL:      return {1.05, 0.96 + 0.06 * std::sin(2.0 * PI * t.trillHz * since)};
         default: break;
     }
-    // Long notes: the bow runs out and changes direction.
+    // Long notes: the bow runs out and turns smoothly with gentle weight relief across reversals.
     const int bow = int(since / t.bowSeconds);
     const double into = since - bow * t.bowSeconds;
     double turn = std::min(1.0, (t.bowSeconds - into) / 0.045);
     if (bow > 0) turn = std::min(turn, into / 0.045);
-    return {(bow & 1 ? -turn : turn), 1 + 0.25 * burst(0.05)};
+    turn = smootherStep(turn);
+    return {(bow & 1 ? -turn : turn), (0.82 + 0.18 * turn) * (1.0 + 0.25 * burst(0.05))};
 }
 inline double accentShape(const Style& s, double since) { return 1 + s.accent * std::exp(-since / 0.045); }
 inline double phraseSwell(double dur, double since) {
     return dur > 0.6 ? 1 + 0.18 * std::sin(PI * std::min(1.0, since / dur)) : 1;
 }
 inline double fingerChange(bool slurred, double since) {
-    // A small transfer of left-hand pressure, not a note retrigger or a large
-    // amplitude hole. The bow remains engaged through the whole slur.
-    const double change = (since - 0.020) / 0.034;
-    return slurred ? 1.0 - 0.065 * std::exp(-change * change) : 1.0;
+    // Brief left-hand finger transfer dip seated right at the note transition rather than mid-note.
+    const double change = (since - 0.005) / 0.016;
+    return slurred ? 1.0 - 0.055 * std::exp(-change * change) : 1.0;
 }
 inline double bowReversal(int art, double since, const Technique& t) {   // tremolo
     if (art != TREMOLO) return 1.0;
     const double phase = 2.0 * PI * t.tremoloHz * since + 0.4;
-    // Smooth velocity reversal with a slight asymmetry between the two bow strokes.
-    return std::sin(phase) * (0.90 + 0.10 * std::sin(2.0 * phase + 0.6));
+    // Brisk wrist reversal spending minimal dead time at zero velocity, with slight up/down asymmetry.
+    const double brisk = std::tanh(1.85 * std::sin(phase)) / 0.9517;
+    return brisk * (0.92 + 0.08 * std::sin(2.0 * phase + 0.6));
 }
 inline double pluckExcitation(int art, int vel, double sample, double period, double& soft, const Technique& t) {
     if (sample >= period) return 0;
