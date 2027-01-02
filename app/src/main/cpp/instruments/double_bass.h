@@ -64,7 +64,7 @@ inline int bassStringIndex(int midi) {
 inline std::vector<float> autoBend(int midi, int start, int len, int art, int bpm, float depth, float rate, int shape = 0) {
     // Contrabass vibrato is wider and slower (~3.35-4.2 Hz) due to heavy string/hand inertia.
     const float bassRate = std::max(0.0f, rate * 0.36f);
-    return autoBend(STYLE, midi, start, len, art, bpm, depth, bassRate, 3.35, 4.4, shape);
+    return autoBend(STYLE, midi, start, len, art, bpm, depth, bassRate, 3.35, shape);
 }
 
 inline double fingerboardGlide(double from, double to, double u, double asymPow) {

@@ -63,7 +63,7 @@ inline int celloStringIndex(int midi) {
 inline std::vector<float> autoBend(int midi, int start, int len, int art, int bpm, float depth, float rate, int shape = 0) {
     // Cello vibrato is naturally slower and warmer (~3.95-4.9 Hz) than violin/viola.
     const float celloRate = std::max(0.0f, rate * 0.45f);
-    return autoBend(STYLE, midi, start, len, art, bpm, depth, celloRate, 3.95, 4.4, shape);
+    return autoBend(STYLE, midi, start, len, art, bpm, depth, celloRate, 3.95, shape);
 }
 
 inline double fingerboardGlide(double from, double to, double u, double asymPow) {
