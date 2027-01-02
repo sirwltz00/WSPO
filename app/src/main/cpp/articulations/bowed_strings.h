@@ -56,10 +56,19 @@ inline double bowStopTime(int art, const Style& s, double dur, bool held, bool r
 }
 inline double bowEnvelope(int art, const Style& s, double attack, int vel, double age, double since,
                           double stopAt, bool lifted, const Technique& t) {
-    double env = std::min(1.0, age / (attack * (1 + std::max(0.0, (75.0 - vel) / 25))));
-    env = env * env * (3 - 2 * env);
-    if (lifted) env *= std::max(0.0, 1 - (since - stopAt) / s.rel);
-    if (art == SPICCATO) env = since < t.spiccatoContact ? std::sin(PI * since / t.spiccatoContact) : 0;  // one bounce
+    const double attTime = std::max(0.002, attack * (1.0 + std::max(0.0, (75.0 - vel) / 38.0)));
+    const double u = std::min(1.0, age / attTime);
+    // A bowed string catches briskly rather than swelling in like a wind breath.
+    // Keep soft S-curve onset only for gentle flautando (sul tasto) and muted passages.
+    double env = (art == TASTO || art == SORDINO)
+        ? u * u * (3.0 - 2.0 * u)
+        : std::pow(u, 0.72);
+    if (lifted) {
+        const double r = std::max(0.0, 1.0 - (since - stopAt) / std::max(0.005, s.rel));
+        env *= r * r * (3.0 - 2.0 * r);
+    }
+    if (art == SPICCATO)
+        env = since < t.spiccatoContact ? std::sin(PI * since / t.spiccatoContact) : 0.0;
     return env;
 }
 // Below this Portamento setting a slur is a clean finger change; above it the finger slides.
@@ -70,28 +79,31 @@ inline Stroke bowStroke(int art, double since, double dur, const Technique& t) {
     const double u = dur > 0 ? std::min(1.0, since / dur) : 1.0;
     auto burst = [&](double tau) { return std::exp(-since / tau); };
     switch (art) {
-        case DETACHE:    return {1 + 0.45 * burst(0.07) - 0.35 * u * u, 1 + 0.3 * burst(0.03)};   // travels, then eases
-        case MARCATO:    return {1 + 1.0 * burst(0.08) - 0.3 * u, 1 + 1.4 * burst(0.022)};        // pinch, release, lighten
-        case STACCATO:   return {since < t.heldStaccato ? 1 + 0.9 * burst(0.03) : 0.0, 1 + 1.4 * burst(0.015)};  // stopped bow
-        case SPICCATO:   return {1.4, 0.65};                                       // fast, light, bouncing
-        case RUNS:       return {1 + 0.25 * burst(0.03), 1 + 0.35 * burst(0.015)};  // each finger speaks
-        case TASTO:      return {1.35, 0.55};                                      // airy flautando
-        case PONTICELLO: return {1.0, 0.75};                                       // glassy upper partials
+        case DETACHE:    return {1 + 0.50 * burst(0.055) - 0.30 * u * u, 1 + 0.42 * burst(0.026)};
+        case MARCATO:    return {1 + 1.05 * burst(0.065) - 0.28 * u, 1 + 1.55 * burst(0.020)};
+        case STACCATO:   return {since < t.heldStaccato ? 1 + 0.95 * burst(0.028) : 0.0, 1 + 1.45 * burst(0.014)};
+        case SPICCATO:   return {1.45, 0.68};
+        case RUNS:       return {1 + 0.28 * burst(0.025), 1 + 0.40 * burst(0.014)};
+        case TASTO:      return {1.35, 0.55};
+        case PONTICELLO: return {1.0, 0.78};
         case SORDINO:    return {0.9, 0.85};
         case TREMOLO:    return {1.0, 1 + 0.5 * std::fabs(std::cos(2 * PI * t.tremoloHz * since + 0.4))};
         case TRILL:      return {1.05, 1.0};
         default: break;
     }
-    // Long notes: the bow runs out and changes direction.
+    // Long notes: crisp bow-direction reversals with a brief re-bite on each new stroke.
     const int bow = int(since / t.bowSeconds);
     const double into = since - bow * t.bowSeconds;
-    double turn = std::min(1.0, (t.bowSeconds - into) / 0.045);
-    if (bow > 0) turn = std::min(turn, into / 0.045);
-    return {(bow & 1 ? -turn : turn), 1 + 0.25 * burst(0.05)};
+    const double outTurn = std::min(1.0, (t.bowSeconds - into) / 0.032);
+    const double inTurn = bow > 0 ? std::min(1.0, into / 0.028) : 1.0;
+    const double turn = std::min(outTurn, inTurn);
+    const double strokeBurst = bow > 0 ? std::exp(-into / 0.035) : burst(0.032);
+    return {(bow & 1 ? -turn : turn), 1.0 + 0.34 * strokeBurst};
 }
 inline double accentShape(const Style& s, double since) { return 1 + s.accent * std::exp(-since / 0.045); }
 inline double phraseSwell(double dur, double since) {
-    return dur > 0.6 ? 1 + 0.18 * std::sin(PI * std::min(1.0, since / dur)) : 1;
+    // Gentle bow-phrase arc rather than a big symmetrical woodwind breath swell.
+    return dur > 0.7 ? 1.0 + 0.085 * std::sin(PI * std::min(1.0, since / dur)) : 1.0;
 }
 inline double fingerChange(bool slurred, double since) {
     // A small transfer of left-hand pressure, not a note retrigger or a large
@@ -137,26 +149,27 @@ inline void resolve(std::vector<N>& v, int bpm) {
 // Deterministic "player" intonation as (position 0..1, cents) points: approach, drift and vibrato.
 inline std::vector<float> autoBend(const Style* styles, int midi, int start, int len, int art, int bpm, float depth, float rate) {
     if (art == PIZZICATO || art == COLLEGNO) return {0, 0, 1, 0};
-    double secs = len * 15.0 / bpm, sec = 0.17, sign = 1, drift = 0;
+    double secs = len * 15.0 / bpm, sec = 0.16, sign = 1, drift = 0;
     Noise r{uint32_t(midi * 1009 + start * 7919 + 17)}; r(); r();
-    std::vector<float> p = {0.f, art == LEGATO || art == RUNS ? -2.f : float(-9 + 5 * r())};
     const bool slur = art == LEGATO || art == RUNS;
-    if (slur) { p[1] = 0; sec = 0.07; }   // the vibrating hand carries over a slur
+    std::vector<float> p = {0.f, slur ? 0.f : float(-4.5 + 3.0 * r())};
+    if (slur) sec = 0.065;   // the vibrating hand carries over a slur
     auto add = [&](double at, double cents) {
         double t = at / secs;
         if (t > p[p.size() - 2] + 0.005 && t < 0.97) { p.push_back(float(t)); p.push_back(float(cents)); }
     };
-    add(0.09, 2.5 * r());
-    double amp = 55 * depth * (art >= 0 && art < SMART ? styles[art].vib : 0.6);
-    bool vib = amp > 0.5 && secs > 0.35;
+    add(0.065, 1.8 * r());
+    // Realistic solo-violin vibrato width (roughly +/-15 to +/-30 cents at typical settings).
+    double amp = 32.0 * depth * (art >= 0 && art < SMART ? styles[art].vib : 0.6);
+    bool vib = amp > 0.5 && secs > 0.30;
     while (sec < secs - 0.05) {
-        drift = 0.7 * drift + 2.5 * r();
-        double grow = slur ? std::clamp(0.45 + sec / 0.25, 0.0, 1.0) : std::clamp((sec - 0.12) / 0.45, 0.0, 1.0);
-        add(sec, drift + (vib ? amp * grow * (sign * (1 + 0.15 * r()) - 0.12) : 0));
-        sec += vib ? 0.5 / (4.4 + 2.4 * rate) * (1 + 0.08 * r()) : 0.22;
+        drift = 0.7 * drift + 1.8 * r();
+        double grow = slur ? std::clamp(0.45 + sec / 0.24, 0.0, 1.0) : std::clamp((sec - 0.10) / 0.38, 0.0, 1.0);
+        add(sec, drift + (vib ? amp * grow * (sign * (1.0 + 0.14 * r()) - 0.08) : 0.0));
+        sec += vib ? 0.5 / (4.8 + 2.2 * rate) * (1.0 + 0.07 * r()) : 0.22;
         sign = -sign;
     }
-    p.push_back(1.f); p.push_back(float(drift * 0.5));
+    p.push_back(1.f); p.push_back(float(drift * 0.4));
     return p;
 }
 // Sorts, resolves Smart and chains slurred notes.
