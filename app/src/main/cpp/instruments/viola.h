@@ -27,11 +27,11 @@ const Style STYLE[15] = {
     {.038,.09,1,0,0,0,1.02,1.00,1.05,.987},       // 10: TRILL
     {.011,.04,.96,.15,0,0,1.04,1.03,1.10,.988},   // 11: RUNS
     {.001,.02,0,0,0,0,1,1.18,0,.974},             // 12: COLLEGNO
-    {.048,.11,1,0,.45,.068,0.95,1.95,2.25,.988},  // 13: PONTICELLO
-    {.090,.16,1,0,.58,.28,.78,.40,.80,.987}       // 14: TASTO
+    {.048,.11,1,0,.45,.068,1.02,1.95,2.25,.988},  // 13: PONTICELLO
+    {.090,.16,1,0,.58,.28,.84,.40,.80,.987}       // 14: TASTO
 };
 
-constexpr double BODY_GAIN = 0.76, FORCE_LO = 0.060, HIGH_EASE = 0.20;
+constexpr double BODY_GAIN = 0.76, FORCE_LO = 0.125, HIGH_EASE = 0.20;
 static_assert(sizeof(STYLE) / sizeof(STYLE[0]) == ART_COUNT - 1, "one style per playable articulation");
 constexpr Technique VIOLA_TECHNIQUE = {0.088, 0.130, 6.4, 7.0, 0.14, 0.065, 0.38, 1.65, 130.8, 2.8};
 
@@ -387,7 +387,8 @@ void phrase(std::vector<float>& out, int sr, const std::vector<N>& p, int bpm, c
     const double woodHpCoeff  = 1.0 - std::exp(-2.0 * PI * 200.0 / sr);
     const double scrapeLpCoeff = 1.0 - std::exp(-2.0 * PI * 3900.0 / sr);
     const double scrapeHpCoeff = 1.0 - std::exp(-2.0 * PI * 800.0 / sr);
-    const double brLenCoeff = 1.0 - std::exp(-2.0 * PI * 5.0 / sr);
+    // Tracks pitch-change bow-length targets smoothly (~24 Hz) without starving beta on jumps.
+    const double brLenCoeff = 1.0 - std::exp(-2.0 * PI * 24.0 / sr);
     const double bendCenterCoeff = 1.0 - std::exp(-2.0 * PI * 1.6 / sr);
     const double slideAttCoeff = 1.0 - std::exp(-2.0 * PI * 160.0 / sr);
     const double slideRelCoeff = 1.0 - std::exp(-2.0 * PI * 42.0 / sr);
@@ -466,7 +467,9 @@ void phrase(std::vector<float>& out, int sr, const std::vector<N>& p, int bpm, c
                     } else {
                         const double newLoop = loop * std::pow(2.0, (pitch - pitchTo) / 12.0);
                         const double oldBr = brLen > 0.0 ? brLen : loop * lastBeta;
-                        strings[which].retune(loop, newLoop, oldBr, oldBr);
+                        const double newBr = newLoop * lastBeta;
+                        strings[which].retune(loop, newLoop, oldBr, newBr);
+                        brLen = newBr;
                     }
                     changed = t;
                 } else if (crossed) {
@@ -648,17 +651,29 @@ void phrase(std::vector<float>& out, int sr, const std::vector<N>& p, int bpm, c
             * stringProfile.bowPosition * highBetaScale * (1.0 + std::clamp(4.0 * drift, -0.12, 0.12)),
             0.04, 0.38);
 
-        const double forceEnv = (lifted || n.art == SPICCATO)
-            ? env
-            : std::max(env, std::min(1.0, (0.40 + 0.40 * s.accent) * (age < 0.032 ? 1.0 : 0.0)));
         const double fNom = 440.0 * std::pow(2.0, (pitch + bend / 100.0 - 69.0) / 12.0);
-        const double slideForceEase = 1.0 - 0.12 * slideEnv;
+        const double loopEst = std::max(10.0, ssr / fNom);
+        const double targetBrLen = loopEst * nomBeta;
+        if (brLen <= 0.0 || lastCrossAt == t) brLen = targetBrLen;
+        else brLen += brLenCoeff * (targetBrLen - brLen);
+        brLen = std::clamp(brLen, std::max(1.5, 0.78 * targetBrLen), std::min(0.42 * loopEst, 1.28 * targetBrLen));
+        const double beta = std::clamp(brLen / loopEst, 0.04, 0.42);
+
+        // Smooth exponential bow-weight catch prevents sudden force cliff and octave double-slipping.
+        const double catchBoost = (0.42 + 0.38 * s.accent) * std::exp(-age / 0.036);
+        const double forceEnv = (lifted || n.art == SPICCATO) ? env : std::max(env, catchBoost);
+        const double slideForceEase = 1.0 - 0.10 * slideEnv;
         double force = pluck ? 0.0
-                             : (FORCE_LO + 0.62 * k.bowPressure) * s.press * stringProfile.bowPressure
-                               * (0.032 + 0.165 * level) / (0.85 * nomBeta)
+                             : (FORCE_LO + 0.52 * k.bowPressure) * s.press * stringProfile.bowPressure
+                               * (0.032 + 0.165 * level) / (0.85 * beta)
                                * forceEnv * stroke.force * slideForceEase * bowForceVariation
                                * (1.0 + 0.08 * cWeight)
                                * std::pow(std::min(1.0, 900.0 / fNom), HIGH_EASE);
+
+        if (!pluck && !lifted && env > 0.06 && n.art != STACCATO) {
+            // Keep resting strokes above Schelleng F_min so they stay locked on fundamental f0.
+            force = std::max(force, 0.145 * std::fabs(speed) / (0.85 * beta) * env);
+        }
 
         const double bowPull = pluck ? 0.0 : 0.034 * std::clamp(force, 0.0, 1.2) * (0.20 + 0.80 * highPos);
         const double organicPitch = pluck ? 0.0
@@ -708,12 +723,6 @@ void phrase(std::vector<float>& out, int sr, const std::vector<N>& p, int bpm, c
                              - std::atan2(dispA * std::sin(w), 1.0 + dispA * std::cos(w))) / w;
         loop = std::max(10.0, ssr / f - (tauNut + tauBr + tauAp));
 
-        const double targetBrLen = loop * nomBeta;
-        if (brLen <= 0.0 || lastCrossAt == t) brLen = targetBrLen;
-        else brLen += brLenCoeff * (targetBrLen - brLen);
-        brLen = std::clamp(brLen, 1.5, 0.42 * loop);
-        const double beta = std::clamp(brLen / loop, 0.035, 0.42);
-
         const double burst = white * (0.40 + 1.20 * std::fabs(white2)) * (1.0 + 0.35 * hairRipple);
         rosinLp += rosinLpCoeff * (burst - rosinLp);
         rosinHp += rosinHpCoeff * (rosinLp - rosinHp);
@@ -740,7 +749,7 @@ void phrase(std::vector<float>& out, int sr, const std::vector<N>& p, int bpm, c
             ? slideScrapeBand * (0.0145 * slideEnv * slideSpeedGain * stringWoundScale * std::min(1.0, bowAct + 0.25))
             : 0.0;
 
-        const double highStopLoss = (1.0 - openBlend) * 0.0048 * std::clamp((stoppedCont - 8.0) / 16.0, 0.0, 1.0);
+        const double highStopLoss = (1.0 - openBlend) * 0.0042 * std::clamp((stoppedCont - 8.0) / 16.0, 0.0, 1.0);
         const double openRing = std::min(0.9985, stringProfile.loopGain + 0.0040);
         const double stopRing = std::min(0.9972, (stringProfile.loopGain - highStopLoss) * (0.9965 + 0.0035 * s.ring));
         const double ring = pluck ? pluckRing(n.art, f, noteTechnique)
@@ -766,8 +775,8 @@ void phrase(std::vector<float>& out, int sr, const std::vector<N>& p, int bpm, c
         double nutGain = ring;
         if (!pluck && !lifted) {
             if (sinceChange < 0.008 && lastCrossAt != changed)
-                nutGain *= (fingerAction > 0 ? 0.945 : 0.965);
-            nutGain = std::max(0.91, nutGain - 0.015 * slideEnv - 0.012 * trillHammerEnv);
+                nutGain *= (fingerAction > 0 ? 0.984 : 0.990);
+            nutGain = std::max(0.96, nutGain - 0.0045 * slideEnv - 0.005 * trillHammerEnv);
         }
         const double musJitter = (0.015 + 0.036 * highPos + 0.035 * bite + 0.028 * slideEnv)
                                * jitterLp * std::min(s.noise, 1.6);
