@@ -1,23 +1,27 @@
-# Sound engine layout (app/src/main/cpp)
+# WSPO sound engine layout
 
-- `engine/dsp.h`: shared blocks (delay, resonators, noise, curves, limiter).
-- `engine/note.h`: note data.
-- `engine/renderer.h`: voice grouping, phrase rendering, room, WAV output.
-- `articulations/bowed_strings.h`: bowed-string playing behavior (Smart, slurs, legato/portamento timing, bow gestures, vibrato, and articulation envelopes).
-- `instruments/violin.h`: violin identity (G/D/A/E string profiles, string friction, waveguides, body resonances, spectral contour, and per-note acoustic response).
-- `instruments/<24 others>.h`: documentation-only instrument stubs.
-- `reverb.h`, `jni.cpp`: shared room and Android JNI integration.
+- `engine/dsp.h`: shared signal-processing blocks (delay, resonators, noise, curves, limiter).
+- `engine/note.h`: note and shared control data.
+- `engine/instrument_api.h`: stable interface every playable instrument must implement.
+- `engine/generate_instrument_catalog.cmake`: scans instrument headers and creates the native instrument registry during CMake configuration.
+- `engine/instrument_catalog.generated.h`: generated include/factory table. Do not edit by hand.
+- `engine/instrument.h`: resolves stable instrument IDs to the generated native engines.
+- `engine/renderer.h`: routes each project track to its selected engine; each instrument receives its own body bus before the shared room.
+- `engine/realtime.h`: Oboe live keyboard engine, with per-instrument body buses and a shared room.
+- `articulations/bowed_strings.h`: shared bowed-string performance behaviour (Smart, slurs, legato/portamento timing, bow gestures, and articulation envelopes).
+- `instruments/violin.h`: violin acoustic model, isolated in `wspo::violin`.
+- `instruments/viola.h`: viola acoustic model, isolated in `wspo::viola`.
+- Other files in `instruments/` are design stubs until they implement the `wspo::Instrument` interface and declare the discovery metadata.
+- `jni.cpp`: Android JNI bridge for rendering, pitch traces, live keyboard notes, and native instrument discovery.
 
-## UI
+## Automatic instrument discovery
 
-`MainActivity.kt` owns the piano roll and selection editing. Articulation is assigned from the selected-note selection bar; the piano-roll value-lane toolbar is reserved for velocity, pan, and expression. The instrument rack's articulation control remains the keyboard/draw brush.
+The native catalogue is the source of truth for sound-engine availability. CMake scans `instruments/*.h` for the six `WSPO_INSTRUMENT_*` metadata macros. A header is only included as playable when it declares the complete contract and provides a class derived from `wspo::Instrument`. CMake generates the registry and its engine factories; the app queries that registry at startup.
 
-## Limits
+The Kotlin catalogue keeps display entries for unfinished instruments. Implemented native entries overlay their native name, category, playable range, and engine index. Newly implemented IDs not already in the Kotlin display catalogue are appended from the native registry automatically.
 
-The renderer still calls the violin directly; a second instrument needs an instrument interface. Articulation behavior is currently bowed-string focused. String selection is a deterministic default fingering, not a full alternate-fingering solver. Android packaging and physical-device audio still require a local Android SDK/NDK build.
+## UI and audio routing
 
-## Live engine and WIE
-engine/instrument.h defines Instrument, Resonator and Sink; the renderer and live engine reach the violin only through it.
-engine/realtime.h plays keys through Oboe: up to 8 voice threads, about 11 ms synthesised ahead, mixed into one body and room in the audio callback. Song playback is still rendered first.
+Project files store stable instrument IDs per track, not generated numeric indexes. At runtime, Kotlin resolves each track ID to the index reported by the native registry. Offline WAV rendering, pitch tracing, keyboard audition, and live Oboe playback all receive that selected engine index. The numeric index is never persisted, so registry ordering can change safely between builds.
 
-Controls travel as `Params` (engine/note.h). Live voices are a pool of 8 long-lived workers; the audio callback only reads their rings.
+Each instrument renders dry audio using its own acoustic model and body resonator. Multiple instrument stems are mixed only after their individual body processing; the room reverb remains shared.

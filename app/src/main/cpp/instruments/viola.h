@@ -8,9 +8,10 @@
 #include <cmath>
 #include <cstdint>
 #include <vector>
+#include "../engine/instrument_api.h"
 #include "../articulations/bowed_strings.h"
 
-namespace wspo {
+namespace wspo::viola {
 
 const Style STYLE[15] = {
     {.052,.14,1,0,.62,0,1.04,.90,1.05,.987},      // 0: SUSTAIN (slower speak, warm alto body)
@@ -833,4 +834,46 @@ void phrase(std::vector<float>& out, int sr, const std::vector<N>& p, int bpm, c
     }
 }
 
-}
+// Adapter that connects this instrument's acoustic model to WSPO's shared renderer/live API.
+struct Engine final : ::wspo::Instrument {
+    struct Wood final : ::wspo::Resonator {
+        Body body;
+        explicit Wood(int sr) : body(sr) {}
+        void process(std::vector<float>& stereo) override { body.process(stereo); }
+    };
+
+    std::unique_ptr<::wspo::Resonator> resonator(int sr) const override {
+        return std::make_unique<Wood>(sr);
+    }
+
+    void render(std::vector<float>& bus, int sr, const std::vector<N>& line, int bpm,
+                const Params& k, const int* curve, int curveCount,
+                std::vector<float>* trace = nullptr) const override {
+        if (line.empty()) return;
+        phrase(bus, sr, line, bpm, k, curve, curveCount,
+               static_cast<Offline*>(nullptr), trace);
+    }
+
+    void perform(int sr, const std::vector<N>& line, const Params& k,
+                 ::wspo::Sink& out) const override {
+        if (line.empty()) return;
+        std::vector<float> unused;
+        phrase(unused, sr, line, 120, k, nullptr, 0, &out);
+    }
+
+    std::vector<float> autoBend(int midi, int start, int len, int art, int bpm,
+                                float depth, float rate) const override {
+        return viola::autoBend(midi, start, len, art, bpm, depth, rate);
+    }
+};
+
+} // namespace wspo::viola
+
+// Build-time discovery contract. CMake scans instrument headers for this metadata and
+// generates the native registry; no parallel hard-coded availability flag is required.
+#define WSPO_INSTRUMENT_ID "viola"
+#define WSPO_INSTRUMENT_NAME "Viola"
+#define WSPO_INSTRUMENT_CATEGORY "Bowed strings"
+#define WSPO_INSTRUMENT_LOW 48
+#define WSPO_INSTRUMENT_HIGH 96
+#define WSPO_INSTRUMENT_ENGINE ::wspo::viola::Engine

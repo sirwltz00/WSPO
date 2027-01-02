@@ -108,27 +108,28 @@ private const val SR = 48000
 private const val LOW = 24   // piano roll and keyboard span C1..C8
 private const val HIGH = 108
 
-// Per-instrument settings. Keyboard, piano roll, MIDI import and playback read the range from here,
-// so a new instrument only needs a new entry.
+// Display metadata for planned instruments. Implemented engines, names, categories, ranges, and native
+// indexes are discovered from the generated C++ catalogue when the native library loads.
 data class InstrumentSpec(
     val id: String,
     val name: String,
     val category: String,
     val low: Int,
     val high: Int,
-    val implemented: Boolean = false
+    val engineIndex: Int = -1
 ) {
+    val implemented: Boolean get() = engineIndex >= 0
     fun playable(midi: Int) = midi in low..high
     fun fold(midi: Int): Int { var m = midi; while (m < low) m += 12; while (m > high) m -= 12; return m }
 }
 
-// This catalogue mirrors app/src/main/cpp/instruments/. Headers that are only design stubs
-// remain selectable and can have tracks/clips, but are marked as coming soon in the picker.
-private val INSTRUMENTS = listOf(
+// Entries for planned instruments remain selectable. The native registry overlays implementations;
+// a newly implemented ID that is not listed here is appended automatically at runtime.
+private val INSTRUMENT_CATALOG = listOf(
     InstrumentSpec("cello", "Cello", "Bowed strings", 24, 108),
     InstrumentSpec("double_bass", "Double Bass", "Bowed strings", 24, 108),
     InstrumentSpec("viola", "Viola", "Bowed strings", 24, 108),
-    InstrumentSpec("violin", "Violin", "Bowed strings", 55, 100, implemented = true),
+    InstrumentSpec("violin", "Violin", "Bowed strings", 55, 100),
 
     InstrumentSpec("euphonium", "Euphonium", "Brass", 24, 108),
     InstrumentSpec("french_horn", "French Horn", "Brass", 24, 108),
@@ -181,9 +182,49 @@ private fun isBlack(m: Int) = m % 12 in listOf(1, 3, 6, 8, 10)
 private fun position(s: Int) = "${s / 16 + 1}.${s / 4 % 4 + 1}.${s % 4 + 1}"
 
 class MainActivity : ComponentActivity() {
-    private external fun renderWav(notes: IntArray, bpm: Int, sr: Int, knobs: FloatArray, bends: FloatArray, curve: IntArray): ByteArray
+    // Native code is the source of truth for which headers actually implement a synthesizer.
+    private var nativeInstrumentSpecs by mutableStateOf<List<InstrumentSpec>>(emptyList())
+    private val INSTRUMENTS: List<InstrumentSpec>
+        get() {
+            val nativeById = nativeInstrumentSpecs.associateBy { it.id }
+            val known = INSTRUMENT_CATALOG.map { spec ->
+                val native = nativeById[spec.id]
+                spec.copy(
+                    name = native?.name ?: spec.name,
+                    category = native?.category ?: spec.category,
+                    low = native?.low ?: spec.low,
+                    high = native?.high ?: spec.high,
+                    engineIndex = native?.engineIndex ?: -1
+                )
+            }
+            val knownIds = INSTRUMENT_CATALOG.map { it.id }.toSet()
+            return known + nativeInstrumentSpecs.filter { it.id !in knownIds }
+        }
+    private val instrumentCategories: List<String>
+        get() = (INSTRUMENT_CATEGORIES + INSTRUMENTS.map { it.category }).distinct()
+
+    private fun refreshNativeInstrumentCatalog() {
+        nativeInstrumentSpecs = nativeInstrumentCatalog().mapNotNull { row ->
+            val fields = row.split('\t')
+            if (fields.size != 6) return@mapNotNull null
+            runCatching {
+                InstrumentSpec(
+                    id = fields[0], name = fields[1], category = fields[2],
+                    low = fields[3].toInt(), high = fields[4].toInt(),
+                    engineIndex = fields[5].toInt()
+                )
+            }.getOrNull()
+        }
+    }
+
+    private fun nativeTrackEngines(): IntArray {
+        val count = maxOf(tracks, (clips.maxOfOrNull { it.track + 1 } ?: 0))
+        return IntArray(count) { instrumentForTrack(it).engineIndex }
+    }
+    private external fun nativeInstrumentCatalog(): Array<String>
+    private external fun renderWav(notes: IntArray, bpm: Int, sr: Int, knobs: FloatArray, bends: FloatArray, curve: IntArray, trackEngines: IntArray): ByteArray
     private external fun slurs(notes: IntArray, bpm: Int): IntArray
-    private external fun autoBend(midi: Int, start: Int, len: Int, art: Int, bpm: Int, depth: Float, rate: Float): FloatArray
+    private external fun autoBend(midi: Int, start: Int, len: Int, art: Int, bpm: Int, depth: Float, rate: Float, engineIndex: Int): FloatArray
 
     private val notes = mutableStateListOf<Note>()
     private var bpm by mutableIntStateOf(120)
@@ -403,6 +444,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         System.loadLibrary("wspo")
+        refreshNativeInstrumentCatalog()
         name = getPreferences(MODE_PRIVATE).getString("name", "Untitled")!!
         load()
         hideBars()
@@ -446,8 +488,9 @@ class MainActivity : ComponentActivity() {
         val tempo = bpm
         val hasPlaceholders = live.any { !instrumentForTrack(it.track).implemented && it.notes.isNotEmpty() }
         status = if (hasPlaceholders) "Rendering… (coming-soon instruments are skipped)" else "Rendering…"
+        val trackEngines = nativeTrackEngines()
         thread {
-            val result = runCatching { renderWav(data, tempo, SR, sound, bends, curve) }
+            val result = runCatching { renderWav(data, tempo, SR, sound, bends, curve, trackEngines) }
             runOnUiThread { result.fold(done) { playing = false; status = "Render failed: ${it.message}" } }
         }
     }
@@ -664,7 +707,8 @@ class MainActivity : ComponentActivity() {
         }
         if (track != null) return
         thread {
-            val wav = renderWav(intArrayOf(midi, 0, 4, 90, brush, 64, 0, -1, 0), 120, SR, liveKnobs(), FloatArray(1), IntArray(0))
+            val wav = renderWav(intArrayOf(midi, 0, 4, 90, brush, 64, 0, -1, 0), 120, SR,
+                liveKnobs(), FloatArray(1), IntArray(0), intArrayOf(instrument.engineIndex))
             runOnUiThread { runCatching { preview?.release(); preview = startTrack(wav, 44) } }
         }
     }
@@ -760,7 +804,7 @@ class MainActivity : ComponentActivity() {
         if (n.bend.isEmpty()) {
             val bendArt = if (n.effect == 1 && n.art != 7 && n.art != 12) 2 else n.art
             autoBend(n.midi, n.start + offset, n.len, bendArt, bpm,
-                if (bendArt == 2) knobs[2] else 0f, knobs[3])
+                if (bendArt == 2) knobs[2] else 0f, knobs[3], instrument.engineIndex)
         } else n.bend.toFloatArray()
 
     private fun slurInfo() =
@@ -1300,7 +1344,8 @@ class MainActivity : ComponentActivity() {
 
     @Composable
     private fun InstrumentPicker(onDismiss: () -> Unit, onChoose: (InstrumentSpec) -> Unit) {
-        var category by remember { mutableStateOf(INSTRUMENT_CATEGORIES.first()) }
+        var category by remember { mutableStateOf(instrumentCategories.first()) }
+        val categories = instrumentCategories
         val visible = INSTRUMENTS.filter { it.category == category }
         Dialog(onDismissRequest = onDismiss) {
             Surface(
@@ -1318,7 +1363,7 @@ class MainActivity : ComponentActivity() {
                     }
                     Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        INSTRUMENT_CATEGORIES.forEach { item ->
+                        categories.forEach { item ->
                             Chip(item, active = category == item) { category = item }
                         }
                     }
@@ -1473,7 +1518,8 @@ class MainActivity : ComponentActivity() {
                 if (instrument.implemented) pitchTrace(
                     notes.flatMap { listOf(it.midi, it.start + offset, it.len, it.vel, it.art, 64, 0, it.portamento, it.effect) }.toIntArray(),
                     bpm, liveKnobs(),
-                    notes.flatMap { listOf((it.bend.size / 2).toFloat()) + it.bend }.toFloatArray()
+                    notes.flatMap { listOf((it.bend.size / 2).toFloat()) + it.bend }.toFloatArray(),
+                    intArrayOf(instrument.engineIndex)
                 ) else FloatArray(0)
             }
         }
@@ -1577,12 +1623,12 @@ class MainActivity : ComponentActivity() {
     }
 
     // Live playing is native (Oboe): keys answer at once and follow the finger and rack while sounding.
-    private external fun noteOn(midi: Int, vel: Int, art: Int, knobs: FloatArray): Int
+    private external fun noteOn(midi: Int, vel: Int, art: Int, engineIndex: Int, knobs: FloatArray): Int
     private external fun noteOff(voice: Int)
     private external fun noteExpression(voice: Int, value: Float)
     private external fun controls(knobs: FloatArray)
     private external fun stopLive()
-    private external fun pitchTrace(notes: IntArray, bpm: Int, knobs: FloatArray, bends: FloatArray): FloatArray
+    private external fun pitchTrace(notes: IntArray, bpm: Int, knobs: FloatArray, bends: FloatArray, trackEngines: IntArray): FloatArray
     private fun liveKnobs() = floatArrayOf(knobs[0], knobs[1], knobs[4], knobs[5], knobs[6], knobs[7], space.toFloat())
 
     @Composable
@@ -1607,7 +1653,8 @@ class MainActivity : ComponentActivity() {
                                 down = true
                                 // lower on the key = stronger; then slide down to swell, up to fade
                                 val voice = if (instrument.implemented) noteOn(
-                                    m, (40 + 87 * first.position.y / size.height).toInt().coerceIn(40, 127), brush, liveKnobs()
+                                    m, (40 + 87 * first.position.y / size.height).toInt().coerceIn(40, 127),
+                                    brush, instrument.engineIndex, liveKnobs()
                                 ) else -1
                                 try {
                                     while (true) {

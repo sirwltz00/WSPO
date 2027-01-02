@@ -23,8 +23,11 @@ int main() {
     };
     const wspo::Params k(values);
     
-    auto render = [&](std::vector<int> n, int ch, const float* bends = nullptr, std::vector<int> curve = {}) {
-        auto w = wspo::renderWav(n.data(), (int)n.size(), 120, sr, k, bends, curve.data(), (int)curve.size());
+    auto render = [&](std::vector<int> n, int ch, const float* bends = nullptr,
+                      std::vector<int> curve = {}, std::vector<int> trackEngines = {}) {
+        auto w = wspo::renderWav(n.data(), (int)n.size(), 120, sr, k, bends,
+            curve.data(), (int)curve.size(), trackEngines.empty() ? nullptr : trackEngines.data(),
+            (int)trackEngines.size());
         std::vector<float> a;
         for (size_t i = 44 + 2 * ch; i + 1 < w.size(); i += 4) a.push_back(int16_t(w[i] | w[i + 1] << 8) / 32768.f);
         return a;
@@ -58,8 +61,17 @@ int main() {
     // Pure slurred legato should not inherit an audible portamento. Deliberate
     // portamento remains available and its randomized duration is bounded to +/-10%.
     assert(std::abs(wspo::legatoTransitionTime(7, 0.0f, 0.9) - 0.003) < 1e-9);
-    assert(wspo::violinStringIndex(55) == 0 && wspo::violinStringIndex(62) == 1);
-    assert(wspo::violinStringIndex(69) == 2 && wspo::violinStringIndex(76) == 3);
+    assert(wspo::violin::violinStringIndex(55) == 0 && wspo::violin::violinStringIndex(62) == 1);
+    assert(wspo::violin::violinStringIndex(69) == 2 && wspo::violin::violinStringIndex(76) == 3);
+    assert(wspo::viola::violaStringIndex(48) == 0 && wspo::viola::violaStringIndex(55) == 1);
+    assert(wspo::viola::violaStringIndex(62) == 2 && wspo::viola::violaStringIndex(69) == 3);
+    const int violaEngine = wspo::instrumentIndex("viola");
+    const int violinEngine = wspo::instrumentIndex("violin");
+    assert(violaEngine >= 0 && violinEngine >= 0 && violaEngine != violinEngine);
+    auto violaTone = render({69, 0, 8, 90, 0, 64, 0, -1, 0}, 0, nullptr, {}, {violaEngine});
+    auto violinTone = render({69, 0, 8, 90, 0, 64, 0, -1, 0}, 0);
+    assert(rms(violaTone) > 0.001 && rms(violinTone) > 0.001);
+    assert(std::fabs(rms(violaTone) - rms(violinTone)) > 1e-5);
     const double glideLo = wspo::legatoTransitionTime(7, 0.5f, 0.9);
     const double glideHi = wspo::legatoTransitionTime(7, 0.5f, 1.1);
     assert(glideHi > glideLo && glideLo > 0.02 && glideHi < 0.2);
