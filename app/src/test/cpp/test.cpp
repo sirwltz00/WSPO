@@ -18,7 +18,11 @@ static int cents(const std::vector<float>& a, double f) {
     return best;
 }
 int main() {
-    float k[10] = {.7f, 1, 0, .5f, .5f, .5f, .6f, .4f, 0, 0};
+    const float values[wspo::Params::COUNT] = {
+    .7f, 1.f, .5f, .5f, .6f, .4f, 0.f
+    };
+    const wspo::Params k(values);
+    
     auto render = [&](std::vector<int> n, int ch, const float* bends = nullptr, std::vector<int> curve = {}) {
         auto w = wspo::renderWav(n.data(), (int)n.size(), 120, sr, k, bends, curve.data(), (int)curve.size());
         std::vector<float> a;
