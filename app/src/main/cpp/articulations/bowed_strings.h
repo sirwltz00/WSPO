@@ -36,14 +36,14 @@ inline double trillOffset(int art, double since, const Technique& t) {
     return 2.0 * (1.0 - smootherStep((phase - (1.0 - edge)) / (2.0 * edge)));
 }
 // Legato is a connected bow gesture. The note-level Auto/Slow/Medium/Fast choice
-// supplies a glide amount; variation is bounded to +/-10% so repeated transitions
-// remain related without sounding mechanically identical.
+// supplies a glide amount; variation lets repeated transitions breathe naturally
+// without sounding mechanically identical.
 inline double legatoTransitionTime(int semitones, float portamento, double variation = 1.0) {
     const double amount = std::clamp(double(portamento), 0.0, 1.0);
     if (amount < 0.025) return 0.003;
     const double interval = std::clamp(std::abs(semitones) / 7.0, 0.55, 1.45);
     const double base = 0.018 + 0.19 * std::pow(amount, 1.45) * interval;
-    return base * std::clamp(variation, 0.90, 1.10);
+    return base * std::clamp(variation, 0.82, 1.18);
 }
 // Auto scales the glide from the destination note's duration and pitch distance.
 // Runs use a crisp, fast finger glide (audible string shift without smearing).
@@ -144,6 +144,11 @@ inline double fingerChange(bool slurred, double since) {
     const double change = (since - 0.005) / 0.014;
     return slurred ? 1.0 - 0.085 * std::exp(-change * change) : 1.0;
 }
+inline double fingerChangeHuman(bool slurred, double since, double center, double width, double depth) {
+    if (!slurred) return 1.0;
+    const double change = (since - center) / std::max(0.004, width);
+    return 1.0 - depth * std::exp(-change * change);
+}
 inline double bowReversal(int art, double since, const Technique& t) {   // tremolo
     if (art != TREMOLO) return 1.0;
     const double phase = 2.0 * PI * t.tremoloHz * since + 0.4;
@@ -180,25 +185,29 @@ inline void resolve(std::vector<N>& v, int bpm) {
 }
 
 // Deterministic "player" intonation as (position 0..1, cents) points: approach, drift and vibrato.
-inline std::vector<float> autoBend(const Style* styles, int midi, int start, int len, int art, int bpm, float depth, float rate) {
+inline std::vector<float> autoBend(const Style* styles, int midi, int start, int len, int art, int bpm,
+                                   float depth, float rate, double baseVibHz = 4.4) {
     if (art == PIZZICATO || art == COLLEGNO) return {0, 0, 1, 0};
     double secs = len * 15.0 / bpm, sec = 0.17, sign = 1, drift = 0;
     Noise r{uint32_t(midi * 1009 + start * 7919 + 17)}; r(); r();
-    std::vector<float> p = {0.f, art == LEGATO || art == RUNS ? -2.f : float(-9 + 5 * r())};
     const bool slur = art == LEGATO || art == RUNS;
-    if (slur) { p[1] = 0; sec = 0.07; }   // the vibrating hand carries over a slur
+    const float initCents = art == RUNS ? float(1.5 * r())
+                          : art == LEGATO ? float(3.2 * r())
+                          : float(-9.0 + 5.0 * r());
+    std::vector<float> p = {0.f, initCents};
+    if (slur) sec = 0.065 + 0.025 * (0.5 * (r() + 1.0));   // the vibrating hand carries over a slur organically
     auto add = [&](double at, double cents) {
         double t = at / secs;
         if (t > p[p.size() - 2] + 0.005 && t < 0.97) { p.push_back(float(t)); p.push_back(float(cents)); }
     };
-    add(0.09, 2.5 * r());
+    add(0.085, 2.8 * r());
     double amp = 55 * depth * (art >= 0 && art < SMART ? styles[art].vib : 0.6);
     bool vib = amp > 0.5 && secs > 0.35;
     while (sec < secs - 0.05) {
         drift = 0.7 * drift + 2.5 * r();
-        double grow = slur ? std::clamp(0.45 + sec / 0.25, 0.0, 1.0) : std::clamp((sec - 0.12) / 0.45, 0.0, 1.0);
+        double grow = slur ? std::clamp(0.35 + sec / 0.28, 0.0, 1.0) : std::clamp((sec - 0.12) / 0.45, 0.0, 1.0);
         add(sec, drift + (vib ? amp * grow * (sign * (1 + 0.15 * r()) - 0.12) : 0));
-        sec += vib ? 0.5 / (4.4 + 2.4 * rate) * (1 + 0.08 * r()) : 0.22;
+        sec += vib ? 0.5 / (baseVibHz + 2.4 * rate) * (1 + 0.08 * r()) : 0.22;
         sign = -sign;
     }
     p.push_back(1.f); p.push_back(float(drift * 0.5));

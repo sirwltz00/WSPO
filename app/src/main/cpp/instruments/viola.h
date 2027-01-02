@@ -1,7 +1,7 @@
-// VIOLA: its acoustic identity. C3 upward, small body for its pitch (woody-nasal alto chest resonance,
-// projecting Bridge Hill ~1920 Hz, slower bow response and heavier C-string inertia), thermal rosin friction,
-// two-polarization passive bridge coupling, 2x oversampled string waveguide, physical finger-slide mechanics,
-// sympathetic C3/G3/D4/A4 resonance, and corpus radiativity.
+// VIOLA: its acoustic identity. C3 upward, small body for its pitch (warm alto chest resonance,
+// transitional dip ~960 Hz, projecting Bridge Hill ~1790 Hz, slower bow response and heavier C-string inertia),
+// thermal rosin friction, two-polarization passive bridge coupling, 2x oversampled string waveguide,
+// physical finger-slide mechanics, sympathetic C3/G3/D4/A4 resonance, and corpus radiativity.
 // Playing techniques live in articulations/bowed_strings.h.
 #pragma once
 #include <algorithm>
@@ -14,36 +14,37 @@
 namespace wspo::viola {
 
 const Style STYLE[15] = {
-    {.052,.14,1,0,.62,0,1.04,.98,1.05,.987},      // 0: SUSTAIN
-    {.038,.12,1,0,.80,0,1.02,1.00,.85,.987},      // 1: LEGATO
-    {.064,.16,1,0,1.20,0,1.04,.98,1.05,.987},     // 2: VIBRATO (reserved)
-    {.014,.105,.48,.52,0,0,1.10,1.08,1.50,.991},  // 3: STACCATO
-    {.005,.058,.18,.82,0,0,1.05,1.14,2.15,.9945}, // 4: SPICCATO
-    {.024,.065,.90,.35,.42,0,1.04,1.02,1.20,.988}, // 5: DETACHE
-    {.012,.095,.82,.85,.82,0,1.18,1.10,1.70,.989}, // 6: MARCATO
+    {.052,.14,1,0,.62,0,1.04,.94,1.00,.986},      // 0: SUSTAIN
+    {.038,.12,1,0,.80,0,1.02,.96,.82,.986},       // 1: LEGATO
+    {.064,.16,1,0,1.20,0,1.04,.94,1.00,.986},     // 2: VIBRATO (reserved)
+    {.014,.105,.48,.52,0,0,1.10,1.04,1.45,.990},  // 3: STACCATO
+    {.005,.058,.18,.82,0,0,1.05,1.08,2.05,.994},  // 4: SPICCATO
+    {.024,.065,.90,.35,.42,0,1.04,.98,1.15,.987}, // 5: DETACHE
+    {.012,.095,.82,.85,.82,0,1.18,1.06,1.65,.988},// 6: MARCATO
     {.001,.02,0,0,0,0,1,.88,0,.9955},             // 7: PIZZICATO
-    {.090,.18,1,0,.55,0,.92,.36,.55,.984},        // 8: SORDINO
-    {.028,.085,1,.2,0,0,1.08,1.05,1.95,.988},     // 9: TREMOLO (reserved / stroke)
-    {.038,.09,1,0,0,0,1.02,1.00,1.05,.987},       // 10: TRILL
-    {.011,.04,.96,.15,0,0,1.04,1.03,1.10,.988},   // 11: RUNS
-    {.001,.02,0,0,0,0,1,1.18,0,.974},             // 12: COLLEGNO
-    {.048,.11,1,0,.45,.068,1.02,1.95,2.25,.988},  // 13: PONTICELLO
-    {.090,.16,1,0,.58,.28,.84,.40,.80,.987}       // 14: TASTO
+    {.090,.18,1,0,.55,0,.92,.35,.52,.983},        // 8: SORDINO
+    {.028,.085,1,.2,0,0,1.08,1.02,1.90,.987},     // 9: TREMOLO (reserved / stroke)
+    {.038,.09,1,0,0,0,1.02,.96,1.00,.986},        // 10: TRILL
+    {.011,.04,.96,.15,0,0,1.04,1.00,1.05,.987},   // 11: RUNS
+    {.001,.02,0,0,0,0,1,1.16,0,.974},             // 12: COLLEGNO
+    {.048,.11,1,0,.45,.068,1.02,1.90,2.15,.987},  // 13: PONTICELLO
+    {.090,.16,1,0,.58,.28,.84,.38,.78,.986}       // 14: TASTO
 };
 
-constexpr double BODY_GAIN = 0.76, FORCE_LO = 0.125, HIGH_EASE = 0.20;
+constexpr double BODY_GAIN = 0.76, FORCE_LO = 0.068, HIGH_EASE = 0.20;
 static_assert(sizeof(STYLE) / sizeof(STYLE[0]) == ART_COUNT - 1, "one style per playable articulation");
 constexpr Technique VIOLA_TECHNIQUE = {0.088, 0.130, 6.4, 7.0, 0.14, 0.065, 0.38, 1.65, 130.8, 2.8};
 
+// Distinct physical open-string identities (C3, G3, D4, A4): thicker gauge & darker damping than violin.
 struct StringProfile {
     int openMidi;
     double nutCutoffHz, loopGain, dispersion, bowPressure, bowPosition, torsionShare, rosin, spectralCut;
 };
 constexpr StringProfile VIOLA_STRINGS[4] = {
-    { 48,  7800.0, 0.9918, -0.042, 1.085, 1.045, 0.240, 1.09, 0.88 }, // C3
-    { 55,  9800.0, 0.9928, -0.062, 1.045, 1.025, 0.190, 1.05, 0.93 }, // G3
-    { 62, 12200.0, 0.9938, -0.088, 1.010, 1.005, 0.140, 1.01, 0.98 }, // D4
-    { 69, 15200.0, 0.9946, -0.145, 0.975, 0.980, 0.080, 0.97, 1.04 }  // A4
+    { 48,  5800.0, 0.9918, -0.042, 1.075, 1.040, 0.230, 1.08, 0.88 }, // C3: thick wound gut/synthetic core
+    { 55,  7600.0, 0.9928, -0.062, 1.040, 1.020, 0.180, 1.04, 0.93 }, // G3: warm wound alto baritone
+    { 62,  9800.0, 0.9938, -0.088, 1.010, 1.002, 0.135, 1.01, 0.97 }, // D4: singing alto core
+    { 69, 12200.0, 0.9946, -0.140, 0.975, 0.980, 0.080, 0.97, 1.03 }  // A4: focused steel/synthetic top string
 };
 
 inline int violaStringIndex(int midi) {
@@ -63,14 +64,18 @@ inline std::vector<float> autoBend(int midi, int start, int len, int art, int bp
     return autoBend(STYLE, midi, start, len, art, bpm, depth, rate);
 }
 
-inline double fingerboardGlide(double from, double to, double u) {
+inline double fingerboardGlide(double from, double to, double u, double asymPow) {
     u = std::clamp(u, 0.0, 1.0);
-    const double uWarp = std::pow(u, to > from ? 1.15 : 0.88);
+    const double uWarp = std::pow(u, asymPow);
     const double s = smootherStep(uWarp);
     const double lFrom = std::pow(2.0, -from / 12.0);
     const double lTo   = std::pow(2.0, -to / 12.0);
     const double lNow  = lFrom + (lTo - lFrom) * s;
     return -12.0 * std::log2(lNow);
+}
+
+inline double fingerboardGlide(double from, double to, double u) {
+    return fingerboardGlide(from, to, u, to > from ? 1.15 : 0.88);
 }
 
 inline double readDelay(const Delay& d, double delay) {
@@ -102,42 +107,47 @@ inline std::vector<Mode> bodyModes(int ch, double r) {
     auto add = [&](double f, double q, double gain) {
         if (f >= 0.45 * r) return;
         const double rVar = dirRand();
-        const double dirWeight = f < 560.0
+        const double dirWeight = f < 640.0
             ? (1.0 - side * 0.015)
-            : (1.0 + side * 0.16 * rVar);
+            : (1.0 + side * 0.11 * rVar);
         modes.emplace_back(f, q, gain * dirWeight, r);
     };
 
-    add(228.0, 10.5,  0.94); // A0
-    add(332.0, 14.0,  0.17); // CBR
-    add(378.0, 12.0,  0.90); // B1-
-    add(446.0, 11.5,  1.08); // B1+
+    // Signature corpus modes: rich alto foundation for C3-G4.
+    add(226.0, 10.0,  1.02); // A0 (~A#3)
+    add(328.0, 13.5,  0.20); // CBR
+    add(378.0, 11.5,  0.94); // B1-
+    add(446.0, 11.5,  1.12); // B1+
 
-    add(565.0, 15.0,  0.42);
-    add(665.0, 16.5,  0.40);
-    add(775.0, 17.5, -0.39);
-    add(895.0, 18.5, -0.40);
-    add(1025.0, 19.5, 0.37);
-    add(1165.0, 20.5, 0.35);
+    // Warm alto chest (545-645 Hz) transitioning into the viola mid dip (765-1165 Hz).
+    add(545.0, 14.5,  0.32);
+    add(645.0, 16.0,  0.28);
+    add(765.0, 17.5,  0.20);
+    add(890.0, 18.5, -0.22);
+    add(1025.0, 19.5, -0.22);
+    add(1165.0, 20.5,  0.24);
 
-    add(1315.0, 22.0,  0.40);
-    add(1485.0, 23.0,  0.46);
-    add(1665.0, 24.0, -0.52);
-    add(1855.0, 25.0, -0.56);
-    add(2045.0, 26.0, -0.54);
-    add(2255.0, 27.0,  0.48);
-    add(2485.0, 28.0,  0.44);
-    add(2740.0, 29.0,  0.40);
-    add(3020.0, 30.0, -0.36);
+    // Alto vocal projection & woody Bridge Hill zone (~1790 Hz), avoiding sharp sawtooth glare.
+    add(1315.0, 22.0,  0.28);
+    add(1485.0, 23.0,  0.32);
+    add(1665.0, 24.0, -0.36);
+    add(1845.0, 25.0, -0.38);
+    add(2035.0, 26.0, -0.36);
+    add(2245.0, 27.0,  0.32);
+    add(2475.0, 28.0,  0.28);
+    add(2730.0, 29.0,  0.24);
+    add(3010.0, 30.0, -0.22);
 
-    add(1920.0, 2.2,  0.34);
-    add(2840.0, 2.8,  0.26);
+    // Broad Alto Bridge Hill (~1790 Hz) & restrained upper clarity (~2760 Hz).
+    add(1790.0, 2.2,  0.26);
+    add(2760.0, 2.8,  0.14);
 
+    // Gentle high-frequency corpus radiativity with darker alto slope.
     Noise hiRand{0x3F91u};
-    for (double f = 3300.0; f < 9600.0 && f < 0.45 * r; f *= 1.12) {
-        const double envelope = std::pow(3300.0 / f, 0.96);
-        const double amp = (0.31 * envelope) * (0.84 + 0.32 * (hiRand() + 1.0) * 0.5);
-        const double q = 26.0 + 12.0 * std::log2(f / 3300.0);
+    for (double f = 3250.0; f < 8800.0 && f < 0.45 * r; f *= 1.125) {
+        const double envelope = std::pow(3250.0 / f, 1.12);
+        const double amp = (0.21 * envelope) * (0.84 + 0.32 * (hiRand() + 1.0) * 0.5);
+        const double q = 26.0 + 12.0 * std::log2(f / 3250.0);
         const double polarity = hiRand() < 0.0 ? -1.0 : 1.0;
         add(f, q, polarity * amp);
     }
@@ -154,11 +164,11 @@ struct Body {
     double airLp[2] = {}, airCoeff;
 
     explicit Body(int sr)
-        : sympDcCoeff(1.0 - std::exp(-2.0 * PI * 65.0 / sr)),
-          sympPole(std::exp(-2.0 * PI * 6800.0 / sr)),
-          subCut{ViolinHighPass(140.0, 0.707, sr), ViolinHighPass(140.0, 0.707, sr)},
-          bridgeDirectHp{ViolinHighPass(1850.0, 0.65, sr), ViolinHighPass(1850.0, 0.65, sr)},
-          airCoeff(std::exp(-2.0 * PI * 11200.0 / sr)) {
+        : sympDcCoeff(1.0 - std::exp(-2.0 * PI * 48.0 / sr)),
+          sympPole(std::exp(-2.0 * PI * 3000.0 / sr)),
+          subCut{ViolinHighPass(104.0, 0.707, sr), ViolinHighPass(104.0, 0.707, sr)},
+          bridgeDirectHp{ViolinHighPass(2150.0, 0.65, sr), ViolinHighPass(2150.0, 0.65, sr)},
+          airCoeff(std::exp(-2.0 * PI * 10200.0 / sr)) {
         for (int i = 0; i < 4; ++i) {
             const double fOpen = midiHz(VIOLA_STRINGS[i].openMidi);
             const double w = 2.0 * PI * fOpen / sr;
@@ -167,10 +177,11 @@ struct Body {
         }
         for (int ch = 0; ch < 2; ++ch) {
             modes[ch] = bodyModes(ch, sr);
-            contour[ch].emplace_back(780.0,   0.35, 0.72, sr);
-            contour[ch].emplace_back(1940.0,  0.75, 0.85, sr);
-            contour[ch].emplace_back(4600.0, -0.55, 0.75, sr);
-            contour[ch].emplace_back(7800.0, -2.20, 0.75, sr);
+            contour[ch].emplace_back(465.0,   0.55, 0.80, sr);
+            contour[ch].emplace_back(960.0,  -1.15, 0.75, sr);
+            contour[ch].emplace_back(1820.0,  0.20, 0.85, sr);
+            contour[ch].emplace_back(4200.0, -1.15, 0.75, sr);
+            contour[ch].emplace_back(7400.0, -2.80, 0.75, sr);
         }
     }
 
@@ -184,17 +195,17 @@ struct Body {
             double ring = 0.0;
             for (int j = 0; j < 4; ++j) {
                 const double d = readDelay(open[c][j], openLength[j]);
-                soft[c][j] = (1.0 - sympPole) * 0.9935 * d + sympPole * soft[c][j];
-                open[c][j].write(float(0.0018 * sx + soft[c][j]));
+                soft[c][j] = (1.0 - sympPole) * 0.9915 * d + sympPole * soft[c][j];
+                open[c][j].write(float(0.0009 * sx + soft[c][j]));
                 ring += d;
             }
-            x += 0.70 * ring;
+            x += 0.36 * ring;
 
             const double bodyIn = subCut[c].run(x);
             double y = 0.0;
             for (auto& mode : modes[c]) y += mode.run(bodyIn);
 
-            y += 0.075 * bridgeDirectHp[c].run(bodyIn);
+            y += 0.036 * bridgeDirectHp[c].run(bodyIn);
 
             for (auto& band : contour[c]) y = band.run(y);
             airLp[c] = (1.0 - airCoeff) * y + airCoeff * airLp[c];
@@ -217,7 +228,7 @@ struct Friction {
     }
 
     double run(double dv, double force, double bowSpeed, double musJitter, double dt) {
-        const double musCold = std::clamp(1.24 * (1.0 + musJitter), 0.92, 1.50);
+        const double musCold = std::clamp(1.23 * (1.0 + musJitter), 0.92, 1.48);
         const double mud = 0.34;
         const double mus = mud + (musCold - mud) / (1.0 + temp);
         const double v0 = std::max(0.006, v0Base + 0.085 * std::fabs(bowSpeed));
@@ -251,15 +262,16 @@ struct String {
     Delay neck, bridge, ortho, twistNeck, twistBridge;
     double lpNut = 0.0, lpBrH = 0.0, lpBrV = 0.0, orthoLp = 0.0;
     double apState = 0.0, apPrevIn = 0.0;
+    double apStateV = 0.0, apPrevInV = 0.0;
     double dcX = 0.0, dcY = 0.0;
-    double torsionShare = 0.14;
+    double torsionShare = 0.135;
     Friction grip;
 
     void clear() {
         neck = Delay{}; bridge = Delay{}; ortho = Delay{};
         twistNeck = Delay{}; twistBridge = Delay{};
         lpNut = lpBrH = lpBrV = orthoLp = 0.0;
-        apState = apPrevIn = dcX = dcY = 0.0;
+        apState = apPrevIn = apStateV = apPrevInV = dcX = dcY = 0.0;
         grip.reset();
     }
 
@@ -294,7 +306,7 @@ struct String {
         const double e1 =  cosT * inBrH + sinT * inBrV;
         const double e2 = -sinT * inBrH + cosT * inBrV;
 
-        const double poleBr2 = std::min(0.48, poleBr + 0.095);
+        const double poleBr2 = std::min(0.46, poleBr + 0.075);
         const double gainBr2 = gainBr * 0.986;
         lpBrH = (1.0 - poleBr)  * gainBr  * e1 + poleBr  * lpBrH;
         lpBrV = (1.0 - poleBr2) * gainBr2 * e2 + poleBr2 * lpBrV;
@@ -304,9 +316,13 @@ struct String {
         const double brReflH = cosT * r1 - sinT * r2;
         const double brReflV = sinT * r1 + cosT * r2;
 
+        // Match bending dispersion on vertical polarization so H and V stay phase-coherent.
         const double bowVLoss = force > 1e-6 ? 0.987 : 1.0;
         orthoLp = (1.0 - poleNut) * gainNut * bowVLoss * brReflV + poleNut * orthoLp;
-        ortho.write(float(-orthoLp));
+        const double apOutV = dispA * orthoLp + apPrevInV - dispA * apStateV;
+        apPrevInV = orthoLp;
+        apStateV = apOutV;
+        ortho.write(float(-apOutV));
 
         lpNut = (1.0 - poleNut) * gainNut * inNkH + poleNut * lpNut;
         const double apOut = dispA * lpNut + apPrevIn - dispA * apState;
@@ -336,7 +352,7 @@ struct String {
         twistNeck.write(float(tb + twist));
         twistBridge.write(float(tn + twist));
 
-        const double rawForce = 0.5 * ((e1 - r1) + 0.24 * (e2 - r2));
+        const double rawForce = 0.5 * ((e1 - r1) + 0.22 * (e2 - r2));
         const double dcPole = std::exp(-2.0 * PI * 18.0 / ssr);
         const double y = rawForce - dcX + dcPole * dcY;
         dcX = rawForce;
@@ -360,9 +376,9 @@ void phrase(std::vector<float>& out, int sr, const std::vector<N>& p, int bpm, c
 
     double pitch = p[0].midi, prevRawPitch = pitch, pitchFrom = pitch, pitchTo = pitch;
     double departTarget = pitch, arriveStart = pitch;
-    size_t pitchTransitionStart = begin;
+    size_t pitchTransitionStart = begin, landingStart = begin;
     double pitchTransitionFrames = 0.0;
-    double activeCrossAt = 0.42;
+    double activeCrossAt = 0.42, transWarpPow = 1.0;
     bool crossPending = false, crossTriggered = false;
     int pendingTargetString = currentString;
 
@@ -376,39 +392,54 @@ void phrase(std::vector<float>& out, int sr, const std::vector<N>& p, int bpm, c
            lastBeta = 0.145, lastBrLen = 0.0, lastPoleBr = 0.05, lastPoleNut = 0.20, lastDisp = -0.07, mute = 0;
     double prevTrillOffset = 0.0, trillHammerEnv = 0.0;
     size_t changed = 0, lastCrossAt = 0;
-    bool crossed = false;
+    bool crossed = false, ringWasOpen = true;
+
+    double landingErrCents = 0.0, landingErrTau = 0.082;
+    double dipCenterSec = 0.007, dipWidthSec = 0.015, dipDepthAmt = 0.085;
+    double anticipEase = 0.0, crossCatchEnv = 0.0;
 
     const double microCoeff = 1.0 - std::exp(-2.0 * PI * 16.0 / sr);
-    const double jitterCoeff = 1.0 - std::exp(-2.0 * PI * 210.0 / sr);
+    const double jitterCoeff = 1.0 - std::exp(-2.0 * PI * 200.0 / sr);
     const double rippleCoeff = 1.0 - std::exp(-2.0 * PI * 48.0 / sr);
-    const double rosinLpCoeff = 1.0 - std::exp(-2.0 * PI * 5800.0 / sr);
-    const double rosinHpCoeff = 1.0 - std::exp(-2.0 * PI * 580.0 / sr);
-    const double woodLpCoeff  = 1.0 - std::exp(-2.0 * PI * 1200.0 / sr);
-    const double woodHpCoeff  = 1.0 - std::exp(-2.0 * PI * 200.0 / sr);
-    const double scrapeLpCoeff = 1.0 - std::exp(-2.0 * PI * 3900.0 / sr);
-    const double scrapeHpCoeff = 1.0 - std::exp(-2.0 * PI * 800.0 / sr);
-    // Tracks pitch-change bow-length targets smoothly (~24 Hz) without starving beta on jumps.
-    const double brLenCoeff = 1.0 - std::exp(-2.0 * PI * 24.0 / sr);
+    const double rosinLpCoeff = 1.0 - std::exp(-2.0 * PI * 5400.0 / sr);
+    const double rosinHpCoeff = 1.0 - std::exp(-2.0 * PI * 540.0 / sr);
+    const double woodLpCoeff  = 1.0 - std::exp(-2.0 * PI * 1150.0 / sr);
+    const double woodHpCoeff  = 1.0 - std::exp(-2.0 * PI * 190.0 / sr);
+    const double scrapeLpCoeff = 1.0 - std::exp(-2.0 * PI * 3700.0 / sr);
+    const double scrapeHpCoeff = 1.0 - std::exp(-2.0 * PI * 760.0 / sr);
+    const double brLenCoeff = 1.0 - std::exp(-2.0 * PI * 22.0 / sr);
     const double bendCenterCoeff = 1.0 - std::exp(-2.0 * PI * 1.6 / sr);
     const double slideAttCoeff = 1.0 - std::exp(-2.0 * PI * 160.0 / sr);
     const double slideRelCoeff = 1.0 - std::exp(-2.0 * PI * 42.0 / sr);
+    const double gestureCoeff = 1.0 - std::exp(-2.0 * PI * 22.0 / sr);
+    const double anticipAttCoeff = 1.0 - std::exp(-2.0 * PI * 180.0 / sr);
+    const double anticipRelCoeff = 1.0 - std::exp(-2.0 * PI * 72.0 / sr);
+    const double crossCatchDecay = std::exp(-1.0 / (sr * 0.017));
     const double trillHammerDecay = std::exp(-1.0 / (sr * 0.0062));
 
     double bowSpeedVariation = 1.0, bowForceVariation = 1.0;
     double bowPositionVariation = 0.0, textureVariation = 1.0, contactVariation = 1.0;
-    auto varyGesture = [&](const N& note) {
+    double targetBowSpeedVar = 1.0, targetBowForceVar = 1.0;
+    double targetBowPosVar = 0.0, targetTexVar = 1.0;
+    auto varyGesture = [&](const N& note, bool immediate) {
         const uint32_t seed = uint32_t(note.midi + 1) * 73856093u
                             ^ uint32_t(note.start + 1) * 19349663u
                             ^ uint32_t(note.track + 1) * 83492791u;
         Noise variation{seed};
         auto unit = [&]() { return 0.5 * (variation() + 1.0); };
-        bowSpeedVariation = 0.91 + 0.18 * unit();
-        bowForceVariation = 0.95 + 0.10 * unit();
-        bowPositionVariation = (unit() - 0.5) * 0.008;
-        textureVariation = 0.96 + 0.08 * unit();
+        targetBowSpeedVar = 0.90 + 0.20 * unit();
+        targetBowForceVar = 0.94 + 0.12 * unit();
+        targetBowPosVar = (unit() - 0.5) * 0.010;
+        targetTexVar = 0.95 + 0.10 * unit();
         contactVariation = 0.90 + 0.20 * unit();
+        if (immediate) {
+            bowSpeedVariation = targetBowSpeedVar;
+            bowForceVariation = targetBowForceVar;
+            bowPositionVariation = targetBowPosVar;
+            textureVariation = targetTexVar;
+        }
     };
-    varyGesture(p[0]);
+    varyGesture(p[0], true);
 
     std::vector<std::vector<float>> curves;
     for (auto& n : p) {
@@ -442,6 +473,7 @@ void phrase(std::vector<float>& out, int sr, const std::vector<N>& p, int bpm, c
                 && jump <= 8;
 
             crossed = diffStr && !stayOnCurr;
+            const bool pitchChanged = (std::fabs(double(p[i].midi) - pitch) >= 0.25) || crossed;
             fingerAction = crossed ? 0 : (p[i].midi > p[i - 1].midi ? 1 : (p[i].midi < p[i - 1].midi ? -1 : 0));
             pitchFrom = pitch;
             pitchTo = p[i].midi;
@@ -449,21 +481,40 @@ void phrase(std::vector<float>& out, int sr, const std::vector<N>& p, int bpm, c
             prevTrillOffset = 0.0;
             trillHammerEnv = 0.0;
 
+            Noise transVary{uint32_t(p[i].midi + 3) * 2654435761u
+                          ^ uint32_t(p[i].start + 7) * 2246822519u
+                          ^ uint32_t(p[i].track + 11) * 3266489917u};
+            auto transUnit = [&]() { return 0.5 * (transVary() + 1.0); };
+            transWarpPow = (pitchTo > pitchFrom ? 1.15 : 0.88) * (0.84 + 0.32 * transUnit());
+
             const float glide = portamentoAmount(p[i - 1], p[i], bpm);
-            if (cleanSlur(glide)) {
+            if (!pitchChanged) {
+                crossPending = false;
+                crossTriggered = false;
+                fingerImpulseOnNote = false;
+                pitch = pitchTo;
+                pitchTransitionFrames = 0.0;
+                landingErrCents = 0.0;
+                landingStart = t;
+                dipCenterSec = 0.005 + 0.005 * transUnit();
+                dipWidthSec = 0.012 + 0.008 * transUnit();
+                dipDepthAmt = 0.085 + 0.035 * transUnit();
+            } else if (cleanSlur(glide)) {
                 crossPending = false;
                 crossTriggered = false;
                 fingerImpulseOnNote = (fingerAction != 0);
+                ringWasOpen = std::fabs(pitchFrom - VIOLA_STRINGS[currentString].openMidi) < 0.35;
                 if (!trace && loop > 0) {
                     if (crossed) {
                         strings[1 - which] = strings[which];
                         ringLoop = loop;
                         ringing = true;
-                        tail = 0.84;
-                        tailFade = std::exp(-1.0 / (ssr * 0.125));
+                        tail = ringWasOpen ? 0.84 : 0.64;
+                        tailFade = std::exp(-1.0 / (ssr * (ringWasOpen ? 0.125 : 0.052)));
                         strings[which].clear();
                         currentString = nextNaturalStr;
                         lastCrossAt = t;
+                        crossCatchEnv = 1.0;
                     } else {
                         const double newLoop = loop * std::pow(2.0, (pitch - pitchTo) / 12.0);
                         const double oldBr = brLen > 0.0 ? brLen : loop * lastBeta;
@@ -474,29 +525,55 @@ void phrase(std::vector<float>& out, int sr, const std::vector<N>& p, int bpm, c
                     changed = t;
                 } else if (crossed) {
                     currentString = nextNaturalStr;
+                    crossCatchEnv = 1.0;
                 }
                 pitch = pitchTo;
                 pitchTransitionFrames = 0.0;
+                landingStart = t;
+                if (!isPlucked(p[i].art) && jump > 0) {
+                    const double baseSpread = (p[i].art == RUNS ? 3.2 : 5.0) + std::min(7.0, 0.8 * jump) + (crossed ? 2.2 : 0.0);
+                    const double dirBias = (p[i].midi > p[i - 1].midi) ? -0.22 : 0.05;
+                    landingErrCents = std::clamp(baseSpread * (transVary() + dirBias) * (p[i].points > 0 ? 0.25 : 1.0), -13.5, 13.5);
+                    landingErrTau = (p[i].art == RUNS ? 0.038 : 0.082) * (0.78 + 0.46 * transUnit());
+                } else {
+                    landingErrCents = 0.0;
+                }
+                dipCenterSec = 0.004 + 0.006 * transUnit();
+                dipWidthSec = 0.011 + 0.010 * transUnit();
+                dipDepthAmt = (p[i].art == RUNS ? 0.060 : 0.078) + (crossed ? 0.035 : 0.0) + 0.040 * transUnit();
             } else {
-                Noise vary{uint32_t(p[i].midi + 3) * 2654435761u ^ uint32_t(p[i].start + 7) * 2246822519u};
-                double transSec = legatoTransitionTime(jump, glide, 1.08 + 0.10 * vary());
+                double transSec = legatoTransitionTime(jump, glide, 0.92 + 0.30 * transUnit());
                 const double noteDur = double(at(p[i].start + p[i].len) - at(p[i].start)) / sr;
                 if (noteDur > 0.025) {
                     const double maxSec = (p[i].art == RUNS ? 0.52 : 0.78) * noteDur;
                     transSec = std::min(transSec, maxSec);
                 }
                 pitchTransitionFrames = transSec * sr;
-                fingerImpulseOnNote = (p[i].art == RUNS && !crossed && fingerAction != 0);
+                landingStart = pitchTransitionStart + size_t(0.82 * pitchTransitionFrames);
+                fingerImpulseOnNote = !crossed && fingerAction != 0 && (p[i].art == RUNS || p[i].art == LEGATO);
                 changed = t;
+                if (!isPlucked(p[i].art) && jump > 0) {
+                    const double baseSpread = (p[i].art == RUNS ? 3.4 : 5.4) + std::min(7.5, 0.85 * jump) + (crossed ? 2.5 : 0.0);
+                    const double dirBias = (p[i].midi > p[i - 1].midi) ? -0.24 : 0.06;
+                    landingErrCents = std::clamp(baseSpread * (transVary() + dirBias) * (p[i].points > 0 ? 0.25 : 1.0), -14.0, 14.0);
+                    landingErrTau = (p[i].art == RUNS ? 0.038 : 0.086) * (0.78 + 0.48 * transUnit());
+                } else {
+                    landingErrCents = 0.0;
+                }
+                dipCenterSec = std::min(0.025, 0.46 * transSec) + 0.006 * transUnit();
+                dipWidthSec = 0.011 + 0.012 * transUnit();
+                dipDepthAmt = (p[i].art == RUNS ? 0.060 : 0.078) + (crossed ? 0.035 : 0.0) + 0.045 * transUnit();
                 if (crossed) {
                     crossPending = true;
                     crossTriggered = false;
                     pendingTargetString = nextNaturalStr;
-                    activeCrossAt = (p[i].art == RUNS && jump <= 3) ? 0.24 : 0.42;
+                    activeCrossAt = (p[i].art == RUNS && jump <= 3)
+                        ? (0.20 + 0.11 * transUnit())
+                        : (0.34 + 0.18 * transUnit());
                     const double dir = (pitchTo >= pitchFrom) ? 1.0 : -1.0;
                     const double openCurr = VIOLA_STRINGS[currentString].openMidi;
                     const double openNext = VIOLA_STRINGS[nextNaturalStr].openMidi;
-                    const double reach = (p[i].art == RUNS && jump <= 3) ? 0.22 : 0.36;
+                    const double reach = ((p[i].art == RUNS && jump <= 3) ? 0.22 : 0.36) * (0.82 + 0.36 * transUnit());
                     departTarget = std::clamp(pitchFrom + dir * std::min(5.0, reach * jump),
                                               openCurr, openCurr + 19.0);
                     arriveStart  = std::clamp(pitchTo - dir * std::min(4.5, reach * jump),
@@ -506,7 +583,7 @@ void phrase(std::vector<float>& out, int sr, const std::vector<N>& p, int bpm, c
                     crossTriggered = false;
                 }
             }
-            varyGesture(p[i]);
+            varyGesture(p[i], isPlucked(p[i].art));
         }
 
         const N& n = p[i];
@@ -514,6 +591,29 @@ void phrase(std::vector<float>& out, int sr, const std::vector<N>& p, int bpm, c
         const double age = double(t - begin) / sr;
         const double dur = double(at(n.start + n.len) - at(n.start)) / sr;
         const bool pluck = isPlucked(n.art), last = i + 1 == p.size(), slurred = i > 0;
+
+        if (!pluck && slurred) {
+            bowSpeedVariation += gestureCoeff * (targetBowSpeedVar - bowSpeedVariation);
+            bowForceVariation += gestureCoeff * (targetBowForceVar - bowForceVariation);
+            bowPositionVariation += gestureCoeff * (targetBowPosVar - bowPositionVariation);
+            textureVariation += gestureCoeff * (targetTexVar - textureVariation);
+        } else {
+            bowSpeedVariation = targetBowSpeedVar;
+            bowForceVariation = targetBowForceVar;
+            bowPositionVariation = targetBowPosVar;
+            textureVariation = targetTexVar;
+        }
+
+        double targetAnticip = 0.0;
+        if (i + 1 < p.size() && !pluck && !isPlucked(p[i + 1].art)) {
+            const double untilNext = double((long long)at(p[i + 1].start) - (long long)t) / sr;
+            const int nextJump = std::abs(p[i + 1].midi - n.midi);
+            const double anticipSpan = 0.007 + 0.009 * std::min(1.0, nextJump / 12.0);
+            if (untilNext > 0.0 && untilNext < anticipSpan && nextJump > 0)
+                targetAnticip = 0.12 * (1.0 - untilNext / anticipSpan);
+        }
+        anticipEase += (targetAnticip > anticipEase ? anticipAttCoeff : anticipRelCoeff) * (targetAnticip - anticipEase);
+        crossCatchEnv *= crossCatchDecay;
 
         Technique noteTechnique = VIOLA_TECHNIQUE;
         noteTechnique.spiccatoContact *= contactVariation;
@@ -527,40 +627,45 @@ void phrase(std::vector<float>& out, int sr, const std::vector<N>& p, int bpm, c
 
         double trillNow = 0.0, trillHammerTap = 0.0;
         double portaActivity = 0.0;
+        double arriveBlend = 1.0;
         if (pitchTransitionFrames > 0.0) {
             const double progress = std::clamp(double(t - pitchTransitionStart) / pitchTransitionFrames, 0.0, 1.0);
+            arriveBlend = smootherStep(std::clamp((progress - 0.60) / 0.40, 0.0, 1.0));
             if (crossPending) {
                 if (progress < activeCrossAt) {
                     const double u1 = progress / activeCrossAt;
-                    pitch = fingerboardGlide(pitchFrom, departTarget, u1);
+                    pitch = fingerboardGlide(pitchFrom, departTarget, u1, transWarpPow);
                     portaActivity = std::sin(PI * std::clamp(u1, 0.0, 1.0)) * 0.85;
                 } else {
                     if (!crossTriggered) {
                         crossTriggered = true;
+                        ringWasOpen = std::fabs(pitchFrom - VIOLA_STRINGS[currentString].openMidi) < 0.35;
                         if (!trace && loop > 0) {
                             strings[1 - which] = strings[which];
                             ringLoop = loop;
                             ringing = true;
-                            tail = 0.80;
-                            tailFade = std::exp(-1.0 / (ssr * 0.105));
+                            tail = ringWasOpen ? 0.80 : 0.62;
+                            tailFade = std::exp(-1.0 / (ssr * (ringWasOpen ? 0.105 : 0.050)));
                             strings[which].clear();
                         }
                         currentString = pendingTargetString;
                         lastCrossAt = t;
                         changed = t;
+                        crossCatchEnv = 1.0;
                     }
                     const double u2 = (progress - activeCrossAt) / (1.0 - activeCrossAt);
-                    pitch = fingerboardGlide(arriveStart, pitchTo, u2);
+                    pitch = fingerboardGlide(arriveStart, pitchTo, u2, transWarpPow);
                     portaActivity = std::sin(PI * std::clamp(u2, 0.0, 1.0));
                 }
             } else {
-                pitch = fingerboardGlide(pitchFrom, pitchTo, progress);
+                pitch = fingerboardGlide(pitchFrom, pitchTo, progress, transWarpPow);
                 portaActivity = std::sin(PI * progress);
             }
             if (progress >= 1.0) {
                 pitch = pitchTo;
                 pitchTransitionFrames = 0.0;
                 crossPending = false;
+                arriveBlend = 1.0;
             }
         } else {
             trillNow = trillOffset(n.art, since, noteTechnique);
@@ -575,6 +680,10 @@ void phrase(std::vector<float>& out, int sr, const std::vector<N>& p, int bpm, c
         const double stoppedCont = std::max(0.0, pitch - stringProfile.openMidi);
         const double openBlend = std::clamp(1.0 - stoppedCont / 0.35, 0.0, 1.0);
         strings[which].torsionShare = stringProfile.torsionShare;
+
+        const double sinceArrive = (t > landingStart) ? double(t - landingStart) / sr : 0.0;
+        const double humanIntonation = pluck ? 0.0
+            : (landingErrCents * (1.0 - openBlend) * arriveBlend * std::exp(-sinceArrive / landingErrTau)) / 100.0;
 
         Style s = STYLE[n.art];
         s.bright *= textureVariation;
@@ -621,6 +730,9 @@ void phrase(std::vector<float>& out, int sr, const std::vector<N>& p, int bpm, c
         const double targetSlide = std::max(portaActivity, bendSlide);
         slideEnv += (targetSlide > slideEnv ? slideAttCoeff : slideRelCoeff) * (targetSlide - slideEnv);
 
+        const double vibRelax = 1.0 - 0.58 * slideEnv;
+        const double effectiveBend = bendCenter + (bend - bendCenter) * vibRelax;
+
         while (e + 1 < expr.size() && expr[e + 1].first <= t) ++e;
         double x = expr.empty() ? 96.0 : expr[e].second;
         if (e + 1 < expr.size() && t > expr[e].first)
@@ -638,10 +750,12 @@ void phrase(std::vector<float>& out, int sr, const std::vector<N>& p, int bpm, c
         const double env = bowEnvelope(n.art, s, startAtt, n.vel, age, since, stopAt, lifted, noteTechnique);
         const int strokeArt = n.effect == EFFECT_TREMOLO && !isPlucked(n.art) ? TREMOLO : n.art;
         const Stroke stroke = bowStroke(strokeArt, since, dur, noteTechnique);
-        const double swell = phraseSwell(dur, since), dip = fingerChange(slurred, since);
-        const double rock = 1.0 + std::clamp(0.0018 * bend, -0.03, 0.03);
+        const double swell = phraseSwell(dur, since);
+        const double dip = fingerChangeHuman(slurred, since, dipCenterSec, dipWidthSec, dipDepthAmt);
+        const double rock = 1.0 + std::clamp(0.0018 * effectiveBend, -0.03, 0.03);
         const double slideSpeedEase = 1.0 - 0.18 * slideEnv;
         double speed = rock * (0.032 + 0.165 * level) * env * stroke.speed * swell * dip * slideSpeedEase
+                     * (1.0 - anticipEase) * (1.0 - 0.10 * crossCatchEnv)
                      * (1.0 + 2.5 * drift) * bowSpeedVariation;
         speed *= bowReversal(strokeArt, since, noteTechnique);
 
@@ -651,7 +765,7 @@ void phrase(std::vector<float>& out, int sr, const std::vector<N>& p, int bpm, c
             * stringProfile.bowPosition * highBetaScale * (1.0 + std::clamp(4.0 * drift, -0.12, 0.12)),
             0.04, 0.38);
 
-        const double fNom = 440.0 * std::pow(2.0, (pitch + bend / 100.0 - 69.0) / 12.0);
+        const double fNom = 440.0 * std::pow(2.0, (pitch + humanIntonation + effectiveBend / 100.0 - 69.0) / 12.0);
         const double loopEst = std::max(10.0, ssr / fNom);
         const double targetBrLen = loopEst * nomBeta;
         if (brLen <= 0.0 || lastCrossAt == t) brLen = targetBrLen;
@@ -659,19 +773,20 @@ void phrase(std::vector<float>& out, int sr, const std::vector<N>& p, int bpm, c
         brLen = std::clamp(brLen, std::max(1.5, 0.78 * targetBrLen), std::min(0.42 * loopEst, 1.28 * targetBrLen));
         const double beta = std::clamp(brLen / loopEst, 0.04, 0.42);
 
-        // Smooth exponential bow-weight catch prevents sudden force cliff and octave double-slipping.
-        const double catchBoost = (0.42 + 0.38 * s.accent) * std::exp(-age / 0.036);
+        // Smooth exponential bow-weight catch prevents sudden force cliff and harsh sawtooth scraping.
+        const double catchBoost = (0.40 + 0.36 * s.accent) * std::exp(-age / 0.036);
         const double forceEnv = (lifted || n.art == SPICCATO) ? env : std::max(env, catchBoost);
-        const double slideForceEase = 1.0 - 0.10 * slideEnv;
+        const double slideForceEase = 1.0 - 0.12 * slideEnv;
         double force = pluck ? 0.0
-                             : (FORCE_LO + 0.52 * k.bowPressure) * s.press * stringProfile.bowPressure
+                             : (FORCE_LO + 0.58 * k.bowPressure) * s.press * stringProfile.bowPressure
                                * (0.032 + 0.165 * level) / (0.85 * beta)
-                               * forceEnv * stroke.force * slideForceEase * bowForceVariation
-                               * (1.0 + 0.08 * cWeight)
+                               * forceEnv * stroke.force * slideForceEase
+                               * (1.0 - 0.85 * anticipEase) * (1.0 - 0.16 * crossCatchEnv)
+                               * bowForceVariation * (1.0 + 0.08 * cWeight)
                                * std::pow(std::min(1.0, 900.0 / fNom), HIGH_EASE);
 
         if (!pluck && !lifted && env > 0.06 && n.art != STACCATO) {
-            // Keep resting strokes above Schelleng F_min so they stay locked on fundamental f0.
+            // Keep resting strokes above Schelleng F_min so they lock cleanly on fundamental f0.
             force = std::max(force, 0.145 * std::fabs(speed) / (0.85 * beta) * env);
         }
 
@@ -679,17 +794,18 @@ void phrase(std::vector<float>& out, int sr, const std::vector<N>& p, int bpm, c
         const double organicPitch = pluck ? 0.0
             : (0.016 * (0.25 + 0.75 * highPos) + 0.018 * slideEnv) * microPitch;
         const double tension = n.art == PIZZICATO ? (0.04 + 0.11 * n.vel / 127.0) * std::exp(-since / 0.038) : 0.0;
-        const double f = 440.0 * std::pow(2.0, (pitch + tension + bowPull + organicPitch + bend / 100.0 - 69.0) / 12.0);
+        const double f = 440.0 * std::pow(2.0, (pitch + humanIntonation + tension + bowPull + organicPitch + effectiveBend / 100.0 - 69.0) / 12.0);
 
         if (trace) {
             if ((t - begin) % 480 == 0 && t < at(p.back().start + p.back().len)) {
                 trace->push_back(float(double(t) / sr));
-                trace->push_back(float(pitch + tension + bend / 100.0));
+                trace->push_back(float(pitch + humanIntonation + tension + effectiveBend / 100.0));
             }
             continue;
         }
 
-        const double bite = slurred ? 0.35 * std::exp(-since / 0.014) : (0.62 + s.accent) * std::exp(-age / 0.028);
+        const double bite = (slurred ? 0.35 * std::exp(-since / 0.014) : (0.62 + s.accent) * std::exp(-age / 0.028))
+                          + 0.24 * crossCatchEnv;
         const double grit = std::clamp((k.bowPressure - 0.52) * 2.08, 0.0, 1.0);
         force *= 1.0 + 0.48 * grit * grit;
         if (lifted) {
@@ -701,17 +817,18 @@ void phrase(std::vector<float>& out, int sr, const std::vector<N>& p, int bpm, c
 
         const double fingerDarken = 1.18 * openBlend
             + std::max(0.76, 0.98 - 0.008 * stoppedCont) * (1.0 - openBlend);
-        double nutCutHz = stringProfile.nutCutoffHz * fingerDarken * (0.90 + 0.30 * k.brightness + 0.14 * level);
+        double nutCutHz = stringProfile.nutCutoffHz * fingerDarken * (0.88 + 0.30 * k.brightness + 0.14 * level);
         if (n.art == PONTICELLO) nutCutHz *= 1.42;
         else if (n.art == TASTO) nutCutHz *= 0.68;
-        nutCutHz *= 1.0 + 0.0022 * std::clamp(bend, -40.0, 40.0);
+        nutCutHz *= 1.0 + 0.0022 * std::clamp(effectiveBend, -40.0, 40.0);
         nutCutHz *= (1.0 - 0.42 * slideEnv) * (1.0 - 0.14 * trillHammerEnv - 0.04 * std::clamp(trillNow / 2.0, 0.0, 1.0));
         nutCutHz *= 1.0 + (0.06 * highNorm + 0.10 * slideEnv) * jitterLp;
-        nutCutHz = std::clamp(nutCutHz, 2200.0, 0.44 * ssr);
-        const double poleNut = std::clamp(std::exp(-2.0 * PI * nutCutHz / ssr), 0.03, 0.78);
+        nutCutHz = std::clamp(nutCutHz, 1900.0, 0.44 * ssr);
+        const double poleNut = std::clamp(std::exp(-2.0 * PI * nutCutHz / ssr), 0.03, 0.80);
 
-        const double brCutHz = std::clamp(n.art == PONTICELLO ? 30000.0 : 22500.0, 9500.0, 0.46 * ssr);
-        const double poleBr = std::clamp(std::exp(-2.0 * PI * brCutHz / ssr), 0.01, 0.35);
+        // Soften bridge reflection slightly to round off sharp sawtooth corners on thicker alto strings.
+        const double brCutHz = std::clamp(n.art == PONTICELLO ? 24500.0 : 16200.0, 8500.0, 0.46 * ssr);
+        const double poleBr = std::clamp(std::exp(-2.0 * PI * brCutHz / ssr), 0.01, 0.42);
         const double gainBr = 0.9958 + 0.0010 * openBlend;
 
         const double dispA = std::clamp(stringProfile.dispersion * (1.0 + 0.042 * stoppedCont), -0.35, -0.02);
@@ -742,11 +859,11 @@ void phrase(std::vector<float>& out, int sr, const std::vector<N>& p, int bpm, c
             ? white * 0.0095 * (0.4 + 0.6 * n.vel / 127.0) * std::sin(PI * since / 0.0055)
             : 0.0;
         const double hairIntoString = (!pluck && force > 1e-6)
-            ? rosinBand * (0.0045 + 0.017 * highNorm + 0.004 * cWeight + 0.025 * grit) * bowAct * s.noise
+            ? rosinBand * (0.0040 + 0.015 * highNorm + 0.004 * cWeight + 0.023 * grit + 0.006 * crossCatchEnv) * bowAct * s.noise
             : 0.0;
-        const double stringWoundScale = 1.42 - 0.18 * currentString;
+        const double stringWoundScale = 1.40 - 0.18 * currentString;
         const double fingerScrape = (!pluck && slideEnv > 0.01)
-            ? slideScrapeBand * (0.0145 * slideEnv * slideSpeedGain * stringWoundScale * std::min(1.0, bowAct + 0.25))
+            ? slideScrapeBand * (0.0135 * slideEnv * slideSpeedGain * stringWoundScale * std::min(1.0, bowAct + 0.25))
             : 0.0;
 
         const double highStopLoss = (1.0 - openBlend) * 0.0042 * std::clamp((stoppedCont - 8.0) / 16.0, 0.0, 1.0);
@@ -761,7 +878,7 @@ void phrase(std::vector<float>& out, int sr, const std::vector<N>& p, int bpm, c
         double fingerHit = 0.0;
         if (!pluck && fingerImpulseOnNote && sinceChange < 0.0045) {
             const double tapShape = std::sin(PI * sinceChange / 0.0045);
-            const double runBoost = (n.art == RUNS) ? 1.45 : 1.0;
+            const double runBoost = (n.art == RUNS) ? 1.45 : 0.44;
             const double amp = (fingerAction > 0 ? 0.020 : 0.013) * runBoost * (0.35 + 0.65 * level);
             fingerHit = slideScrapeBand * amp * tapShape;
         }
@@ -775,18 +892,18 @@ void phrase(std::vector<float>& out, int sr, const std::vector<N>& p, int bpm, c
         double nutGain = ring;
         if (!pluck && !lifted) {
             if (sinceChange < 0.008 && lastCrossAt != changed)
-                nutGain *= (fingerAction > 0 ? 0.984 : 0.990);
-            nutGain = std::max(0.96, nutGain - 0.0045 * slideEnv - 0.005 * trillHammerEnv);
+                nutGain *= (fingerAction > 0 ? 0.962 : 0.975);
+            nutGain = std::max(0.94, nutGain - 0.009 * slideEnv - 0.008 * trillHammerEnv);
         }
-        const double musJitter = (0.015 + 0.036 * highPos + 0.035 * bite + 0.028 * slideEnv)
-                               * jitterLp * std::min(s.noise, 1.6);
+        const double musJitter = (0.014 + 0.034 * highPos + 0.032 * bite + 0.026 * slideEnv)
+                               * jitterLp * std::min(s.noise, 1.55);
 
         double subY0 = 0.0, subY1 = 0.0;
         for (int sub = 0; sub < os; ++sub) {
             const double whiteSub = (sub == 0) ? white : noise();
             const double grain = (0.7 * hiss + 0.3 * whiteSub)
-                               * (0.020 + 0.052 * highPos + 0.012 * cWeight + 0.24 * grit)
-                               * std::min(s.noise, 1.8) * (1.0 + 1.1 * bite);
+                               * (0.019 + 0.050 * highPos + 0.012 * cWeight + 0.24 * grit)
+                               * std::min(s.noise, 1.8) * (1.0 + 1.05 * bite);
             double sy = strings[which].run(loop, beta, poleNut, nutGain, poleBr, gainBr, dispA,
                                            speed, force, grain, musJitter,
                                            (hit + spiccatoTap + trillHammerTap + fingerHit + hairIntoString) / os,
@@ -794,7 +911,8 @@ void phrase(std::vector<float>& out, int sr, const std::vector<N>& p, int bpm, c
             if (ringing) {
                 if (lastCrossAt > 0 && sinceCross < 0.09)
                     sy *= 1.0 - 0.45 * std::exp(-sinceCross / 0.013);
-                sy += tail * strings[1 - which].run(ringLoop, lastBeta, lastPoleNut, 0.9955,
+                const double oldRingGain = ringWasOpen ? 0.9955 : 0.976;
+                sy += tail * strings[1 - which].run(ringLoop, lastBeta, lastPoleNut, oldRingGain,
                                                     lastPoleBr, 0.996, lastDisp, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, ssr);
                 tail *= tailFade;
                 if (tail < 1e-5) ringing = false;
@@ -805,29 +923,29 @@ void phrase(std::vector<float>& out, int sr, const std::vector<N>& p, int bpm, c
         double yString = (os == 2) ? (0.25 * prevSubY + 0.50 * subY0 + 0.25 * subY1) : subY0;
         if (os == 2) prevSubY = subY1;
 
-        const double rawToneScale = std::pow(1.0 - 0.56 * highNorm, 2.0);
+        const double rawToneScale = std::pow(1.0 - 0.54 * highNorm, 2.0);
         const double tonePitchScale = pluck ? (0.48 + 0.52 * rawToneScale)
                                             : (n.art == PONTICELLO ? (0.22 + 0.78 * rawToneScale) : rawToneScale);
 
         const double stringRegister = std::clamp((pitch - 48.0) / 38.0, 0.0, 1.0);
-        const double cut = std::clamp((10400.0 + 3200.0 * stringRegister
-                                     + 2600.0 * k.brightness * (0.25 + 0.75 * level))
-                                     * stringProfile.spectralCut * s.bright, 2200.0, 0.46 * sr);
+        const double cut = std::clamp((8600.0 + 2800.0 * stringRegister
+                                     + 2400.0 * k.brightness * (0.25 + 0.75 * level))
+                                     * stringProfile.spectralCut * s.bright, 2000.0, 0.46 * sr);
         const double c = std::exp(-2.0 * PI * cut / sr);
         tone = (1.0 - c) * yString + c * tone;
         double y = tone * tonePitchScale;
 
         if (!pluck && force > 1e-6) {
             const double slipW = strings[which].grip.slipping ? 1.0 : 0.55;
-            const double rosinGain = 0.0145 * (1.0 + 0.50 * highNorm + 0.18 * cWeight + 1.5 * grit * grit) * slipW;
-            const double woodGain  = 0.0300 * (1.0 + 0.42 * highNorm + 0.25 * cWeight + 0.8 * bite);
+            const double rosinGain = 0.0125 * (1.0 + 0.48 * highNorm + 0.16 * cWeight + 1.5 * grit * grit + 0.35 * crossCatchEnv) * slipW;
+            const double woodGain  = 0.0290 * (1.0 + 0.40 * highNorm + 0.24 * cWeight + 0.8 * bite);
             const double bowNoise = (rosinBand * rosinGain + woodBand * woodGain)
                                   * (1.0 + 0.75 * bite) * s.noise * bowAct * textureVariation;
-            y += bowNoise + slideScrapeBand * (0.0115 * slideEnv * slideSpeedGain * stringWoundScale * bowAct);
+            y += bowNoise + slideScrapeBand * (0.0110 * slideEnv * slideSpeedGain * stringWoundScale * bowAct);
         }
 
         if (n.art == SORDINO) {
-            const double muteCoeff = std::exp(-2.0 * PI * 1550.0 / sr);
+            const double muteCoeff = std::exp(-2.0 * PI * 1450.0 / sr);
             mute = (1.0 - muteCoeff) * y + muteCoeff * mute;
             y = 0.86 * mute;
         }
