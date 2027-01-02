@@ -1,69 +1,74 @@
 #include <jni.h>
 #include "engine/realtime.h"
-#include <algorithm>
-extern "C" JNIEXPORT jbyteArray JNICALL
-Java_com_waltzeria_wspo_MainActivity_renderWav(JNIEnv* env, jobject, jintArray notes, jint bpm, jint sr,
-                                               jfloatArray knobs, jfloatArray bends, jintArray curve) {
-    std::vector<jint> n(env->GetArrayLength(notes)), c(env->GetArrayLength(curve));
-    std::vector<float> b(env->GetArrayLength(bends));
-    float k[10] = {};
-    env->GetIntArrayRegion(notes, 0, jsize(n.size()), n.data());
-    env->GetIntArrayRegion(curve, 0, jsize(c.size()), c.data());
-    env->GetFloatArrayRegion(bends, 0, jsize(b.size()), b.data());
-    env->GetFloatArrayRegion(knobs, 0, 10, k);
-    auto w = wspo::renderWav(n.data(), int(n.size()), bpm, sr, k, b.empty() ? nullptr : b.data(), c.data(), int(c.size()));
+// Every array from Kotlin is checked for null and length before it is used.
+namespace {
+std::vector<jint> ints(JNIEnv* e, jintArray a) {
+    std::vector<jint> v(a ? size_t(e->GetArrayLength(a)) : 0);
+    if (!v.empty()) e->GetIntArrayRegion(a, 0, jsize(v.size()), v.data());
+    return v;
+}
+std::vector<float> floats(JNIEnv* e, jfloatArray a) {
+    std::vector<float> v(a ? size_t(e->GetArrayLength(a)) : 0);
+    if (!v.empty()) e->GetFloatArrayRegion(a, 0, jsize(v.size()), v.data());
+    return v;
+}
+wspo::Params params(JNIEnv* e, jfloatArray a) { auto v = floats(e, a); return wspo::Params::from(v.data(), v.size()); }
+void array10(JNIEnv* e, jfloatArray a, float (&k)[10]) {
+    wspo::Params d;
+    float base[10] = {d.dynamics, d.expression, d.vibratoDepth, d.vibratoSpeed, d.bowPressure, d.bowPosition,
+                      d.brightness, d.portamento, d.reverbAmount, 0};
+    auto v = floats(e, a);
+    for (size_t i = 0; i < 10; ++i) k[i] = i < v.size() ? v[i] : base[i];
+}
+// Pitch points must hold, for each note, a count followed by that many pairs.
+const float* checked(const std::vector<float>& b, size_t notes) {
+    size_t p = 0;
+    for (size_t i = 0; i < notes; ++i) {
+        if (p >= b.size() || !(b[p] >= 0 && b[p] <= 4096)) return nullptr;
+        p += 1 + 2 * size_t(b[p]);
+    }
+    return notes && p <= b.size() ? b.data() : nullptr;
+}
+jfloatArray toJava(JNIEnv* e, const std::vector<float>& v) {
+    jfloatArray out = e->NewFloatArray(jsize(v.size()));
+    if (out) e->SetFloatArrayRegion(out, 0, jsize(v.size()), v.data());
+    return out;
+}
+wspo::Engine live;
+}
+#define WSPO(type, name) extern "C" JNIEXPORT type JNICALL Java_com_waltzeria_wspo_MainActivity_##name
+WSPO(jbyteArray, renderWav)(JNIEnv* env, jobject, jintArray notes, jint bpm, jint sr, jfloatArray knobs,
+                            jfloatArray bends, jintArray curve) {
+    auto n = ints(env, notes), c = ints(env, curve);
+    auto b = floats(env, bends);
+    auto w = wspo::renderWav(n.data(), int(n.size()), bpm > 0 ? bpm : 120, sr > 0 ? sr : 48000, params(env, knobs),
+                             checked(b, n.size() / 7), c.data(), int(c.size()));
     jbyteArray out = env->NewByteArray(jsize(w.size()));
     if (out) env->SetByteArrayRegion(out, 0, jsize(w.size()), reinterpret_cast<const jbyte*>(w.data()));
     return out;
 }
-extern "C" JNIEXPORT jfloatArray JNICALL
-Java_com_waltzeria_wspo_MainActivity_autoBend(JNIEnv* env, jobject, jint midi, jint start, jint len, jint art,
-                                              jint bpm, jfloat depth, jfloat rate) {
-    auto p = wspo::autoBend(midi, start, len, art < 0 ? wspo::SMART : art, bpm, depth, rate);
-    jfloatArray out = env->NewFloatArray(jsize(p.size()));
-    if (out) env->SetFloatArrayRegion(out, 0, jsize(p.size()), p.data());
-    return out;
+WSPO(jfloatArray, autoBend)(JNIEnv* env, jobject, jint midi, jint start, jint len, jint art, jint bpm, jfloat depth,
+                            jfloat rate) {
+    return toJava(env, wspo::autoBend(midi, start, len, art < 0 ? wspo::SMART : art, bpm > 0 ? bpm : 120, depth, rate));
 }
-extern "C" JNIEXPORT jintArray JNICALL
-Java_com_waltzeria_wspo_MainActivity_slurs(JNIEnv* env, jobject, jintArray notes, jint bpm) {
-    std::vector<jint> n(env->GetArrayLength(notes));
-    env->GetIntArrayRegion(notes, 0, jsize(n.size()), n.data());
-    auto from = wspo::slurs(n.data(), int(n.size()), bpm);
+WSPO(jintArray, slurs)(JNIEnv* env, jobject, jintArray notes, jint bpm) {
+    auto n = ints(env, notes);
+    auto from = wspo::slurs(n.data(), int(n.size()), bpm > 0 ? bpm : 120);
     jintArray out = env->NewIntArray(jsize(from.size()));
     if (out) env->SetIntArrayRegion(out, 0, jsize(from.size()), from.data());
     return out;
 }
-// Live playing (Oboe)
-static wspo::Engine live;
-extern "C" JNIEXPORT jint JNICALL
-Java_com_waltzeria_wspo_MainActivity_noteOn(JNIEnv* env, jobject, jint midi, jint vel, jint art, jfloatArray knobs) {
-    float k[10] = {};
-    env->GetFloatArrayRegion(knobs, 0, 10, k);
+WSPO(jfloatArray, pitchTrace)(JNIEnv* env, jobject, jintArray notes, jint bpm, jfloatArray knobs, jfloatArray bends) {
+    auto n = ints(env, notes);
+    auto b = floats(env, bends);
+    return toJava(env, wspo::pitchTrace(n.data(), int(n.size()), bpm > 0 ? bpm : 120, params(env, knobs),
+                                        checked(b, n.size() / 7)));
+}
+WSPO(jint, noteOn)(JNIEnv* env, jobject, jint midi, jint vel, jint art, jfloatArray knobs) {
+    float k[10]; array10(env, knobs, k);
     return live.noteOn(midi, vel, art, k);
 }
-extern "C" JNIEXPORT void JNICALL
-Java_com_waltzeria_wspo_MainActivity_noteOff(JNIEnv*, jobject, jint voice) { live.noteOff(voice); }
-extern "C" JNIEXPORT void JNICALL
-Java_com_waltzeria_wspo_MainActivity_noteExpression(JNIEnv*, jobject, jint voice, jfloat x) { live.expression(voice, x); }
-extern "C" JNIEXPORT void JNICALL
-Java_com_waltzeria_wspo_MainActivity_controls(JNIEnv* env, jobject, jfloatArray knobs) {
-    float k[10] = {};
-    env->GetFloatArrayRegion(knobs, 0, 10, k);
-    live.controls(k);
-}
-extern "C" JNIEXPORT void JNICALL
-Java_com_waltzeria_wspo_MainActivity_stopLive(JNIEnv*, jobject) { live.stop(); }
-extern "C" JNIEXPORT jfloatArray JNICALL
-Java_com_waltzeria_wspo_MainActivity_pitchTrace(JNIEnv* env, jobject, jintArray notes, jint bpm, jfloatArray knobs,
-                                                jfloatArray bends) {
-    std::vector<jint> n(env->GetArrayLength(notes));
-    std::vector<float> b(env->GetArrayLength(bends));
-    float k[10] = {};
-    env->GetIntArrayRegion(notes, 0, jsize(n.size()), n.data());
-    env->GetFloatArrayRegion(bends, 0, jsize(b.size()), b.data());
-    env->GetFloatArrayRegion(knobs, 0, 10, k);
-    auto p = wspo::pitchTrace(n.data(), int(n.size()), bpm, k, b.empty() ? nullptr : b.data());
-    jfloatArray out = env->NewFloatArray(jsize(p.size()));
-    if (out) env->SetFloatArrayRegion(out, 0, jsize(p.size()), p.data());
-    return out;
-}
+WSPO(void, noteOff)(JNIEnv*, jobject, jint voice) { live.noteOff(voice); }
+WSPO(void, noteExpression)(JNIEnv*, jobject, jint voice, jfloat x) { live.expression(voice, x); }
+WSPO(void, controls)(JNIEnv* env, jobject, jfloatArray knobs) { float k[10]; array10(env, knobs, k); live.controls(k); }
+WSPO(void, stopLive)(JNIEnv*, jobject) { live.stop(); }

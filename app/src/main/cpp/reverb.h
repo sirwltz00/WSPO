@@ -19,7 +19,7 @@ public:
         wet = p.wet * (0.6f + 0.8f * std::clamp(amount, 0.f, 1.f));   // never off
         const int base[8] = {1103, 1327, 1523, 1777, 1999, 2251, 2503, 2819};
         for (int i = 0; i < 8; ++i) {
-            int len = int(base[i] * p.size * sr / 48000);
+            int len = std::max(1, int(base[i] * p.size * sr / 48000));
             line[i].assign(len, 0.f);
             gain[i] = std::pow(10.f, -3.f * len / (sr * p.rt60));
         }

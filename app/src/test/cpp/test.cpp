@@ -46,7 +46,7 @@ int main() {
     assert(wspo::slurs(two, 14, 120)[1] == 0);
     // Pure slurred legato should not inherit an audible portamento. Deliberate
     // portamento remains available and its randomized duration is bounded to +/-10%.
-    assert(std::abs(wspo::legatoTransitionTime(7, 0.0f, 0.9) - 0.02214) < 1e-9);
+    assert(std::abs(wspo::legatoTransitionTime(7, 0.0f, 0.9) - 0.003) < 1e-9);
     assert(wspo::violinStringIndex(55) == 0 && wspo::violinStringIndex(62) == 1);
     assert(wspo::violinStringIndex(69) == 2 && wspo::violinStringIndex(76) == 3);
     const double glideLo = wspo::legatoTransitionTime(7, 0.5f, 0.9);
@@ -64,5 +64,26 @@ int main() {
     });
     fprintf(stderr, "held %.1f s level %.3f\n", got / double(sr), late);
     assert(got > sr * 20 && got < sr * 24 && late > 0.02);
+    {   // finite, no DC offset on the lowest string
+        auto a = render({55, 0, 16, 90, 0, 64, 0}, 0);
+        double mean = 0; for (float x : a) { assert(std::isfinite(x)); mean += x; }
+        assert(std::fabs(mean / a.size()) < 0.005);
+    }
+    {   // a legato change must not click
+        auto a = render({69, 0, 8, 95, 1, 64, 0, 71, 8, 8, 95, 1, 64, 0}, 0);
+        float joint = 0, steady = 0;
+        for (int i = sr / 2; i < sr - 2400; ++i) steady = std::max(steady, std::fabs(a[i] - a[i - 1]));
+        for (int i = sr - 240; i < sr + 2400; ++i) joint = std::max(joint, std::fabs(a[i] - a[i - 1]));
+        fprintf(stderr, "legato step %.4f steady %.4f\n", joint, steady); assert(joint < 2 * steady);
+    }
+    {   // held (live) and rendered (offline) notes must be about as loud
+        std::vector<float> held;
+        wspo::hold(69, 90, 0, sr, k, [&](std::vector<float>& b) {
+            for (size_t i = 0; i < b.size(); i += 2) held.push_back(b[i]);
+            return held.size() > size_t(sr * 3) ? 2 : 0; });
+        auto off = render({69, 0, 24, 90, 0, 64, 0}, 0);
+        double a = 0, b = 0; for (int i = sr; i < 2 * sr; ++i) { a += held[i] * held[i]; b += off[i] * off[i]; }
+        fprintf(stderr, "live/offline %.2f\n", std::sqrt(a / b)); assert(a > b * 0.25 && a < b * 4);
+    }
     puts("PASS");
 }

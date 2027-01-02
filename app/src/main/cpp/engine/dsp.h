@@ -1,5 +1,6 @@
 // Instrument-independent building blocks: delay, resonators, noise, curves, limiter.
 #pragma once
+#include <array>
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
@@ -11,7 +12,7 @@
 namespace wspo {
 constexpr double PI = 3.14159265358979323846;
 struct Delay {
-    std::vector<float> b = std::vector<float>(4096, 0.f); int w = 0;
+    std::array<float, 4096> b{};  /* fixed size: notes never allocate */ int w = 0;
     float read(double d) const {
         double r = w - d; while (r < 0) r += 4096;
         int i = (int)r; float f = float(r - i);
@@ -51,15 +52,44 @@ inline double curveAt(const float* p, int n, double t) {
     return (2*u3 - 3*u2 + 1) * p[2*i+1] + (u3 - 2*u2 + u) * h * slope(i)
          + (3*u2 - 2*u3) * p[2*i+3] + (u3 - u2) * h * slope(i + 1);
 }
-struct Peak {
-    double b0, b1, b2, a2, x1 = 0, x2 = 0, y1 = 0, y2 = 0;
-    Peak(double f, double db, double sr) {
-        double A = std::pow(10, db / 40), w = 2 * PI * f / sr, al = std::sin(w) / 8, a0 = 1 + al / A;
-        b0 = (1 + al * A) / a0; b1 = -2 * std::cos(w) / a0; b2 = (1 - al * A) / a0; a2 = (1 - al / A) / a0;
+struct ViolinPeak {
+    double b0, b1, b2, a1, a2;
+    double x1 = 0, x2 = 0, y1 = 0, y2 = 0;
+    ViolinPeak(double f, double db, double q, double sr) {
+        double A = std::pow(10.0, db / 40.0);
+        double w = 2.0 * PI * f / sr;
+        double alpha = std::sin(w) / (2.0 * q);
+        double a0 = 1.0 + alpha / A;
+        b0 = (1.0 + alpha * A) / a0;
+        b1 = (-2.0 * std::cos(w)) / a0;
+        b2 = (1.0 - alpha * A) / a0;
+        a1 = (-2.0 * std::cos(w)) / a0;
+        a2 = (1.0 - alpha / A) / a0;
     }
     double run(double x) {
-        double y = b0 * x + b1 * (x1 - y1) + b2 * x2 - a2 * y2;
-        x2 = x1; x1 = x; y2 = y1; y1 = y; return y;
+        double y = b0 * x + b1 * x1 + b2 * x2 - a1 * y1 - a2 * y2;
+        x2 = x1; x1 = x; y2 = y1; y1 = y;
+        return y;
+    }
+};
+
+struct ViolinHighPass {
+    double b0, b1, b2, a1, a2;
+    double x1 = 0, x2 = 0, y1 = 0, y2 = 0;
+    ViolinHighPass(double f, double q, double sr) {
+        double w = 2.0 * PI * f / sr;
+        double c = std::cos(w), alpha = std::sin(w) / (2.0 * q);
+        double a0 = 1.0 + alpha;
+        b0 = (0.5 * (1.0 + c)) / a0;
+        b1 = (-(1.0 + c)) / a0;
+        b2 = b0;
+        a1 = (-2.0 * c) / a0;
+        a2 = (1.0 - alpha) / a0;
+    }
+    double run(double x) {
+        double y = b0 * x + b1 * x1 + b2 * x2 - a1 * y1 - a2 * y2;
+        x2 = x1; x1 = x; y2 = y1; y1 = y;
+        return y;
     }
 };
 inline void limit(std::vector<float>& m) {

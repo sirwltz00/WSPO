@@ -19,3 +19,5 @@ The renderer still calls the violin directly; a second instrument needs an instr
 ## Live engine and WIE
 engine/instrument.h defines Instrument, Resonator and Sink; the renderer and live engine reach the violin only through it.
 engine/realtime.h plays keys through Oboe: up to 8 voice threads, about 11 ms synthesised ahead, mixed into one body and room in the audio callback. Song playback is still rendered first.
+
+Controls travel as `Params` (engine/note.h). Live voices are a pool of 8 long-lived workers; the audio callback only reads their rings.

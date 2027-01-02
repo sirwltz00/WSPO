@@ -16,10 +16,10 @@ struct Live : Sink {
     }
 };
 // Synthesises a held key block by block for as long as the sink keeps asking.
-inline void hold(int midi, int vel, int art, int sr, const float* k, std::function<int(std::vector<float>&)> sink) {
+inline void hold(int midi, int vel, int art, int sr, const Params& k, std::function<int(std::vector<float>&)> sink) {
     std::vector<N> n = {{midi, 0, 1 << 22, vel, art, 64, 0}};
     resolve(n, 120);
-    Live live(sr, int(k[9]), k[8], std::move(sink));
+    Live live(sr, int(k.space), k.reverbAmount, std::move(sink));
     instrument().perform(sr, n, k, live);
 }
 
@@ -32,7 +32,7 @@ inline std::vector<N> readNotes(const int* d, int count, const float* bends) {
     return notes;
 }
 // Played pitch as (seconds, midi) pairs every 10 ms; a NaN pair ends each slurred line.
-inline std::vector<float> pitchTrace(const int* d, int count, int bpm, const float* k, const float* bends) {
+inline std::vector<float> pitchTrace(const int* d, int count, int bpm, const Params& k, const float* bends) {
     std::vector<N> notes = readNotes(d, count, bends);
     std::vector<float> out, none;
     for (auto& p : group(notes, bpm)) {
@@ -44,18 +44,18 @@ inline std::vector<float> pitchTrace(const int* d, int count, int bpm, const flo
 
 // data: {midi, startStep, lengthSteps, velocity, articulation, pan, track}*
 // k: dynamics, expression, vibrato depth, vibrato speed, pressure, position, brightness, glide, room
-inline std::vector<uint8_t> renderWav(const int* d, int count, int bpm, int sr, const float* k,
+inline std::vector<uint8_t> renderWav(const int* d, int count, int bpm, int sr, const Params& k,
                                       const float* bends = nullptr, const int* curve = nullptr, int curveCount = 0) {
     std::vector<N> notes = readNotes(d, count, bends);
     std::vector<std::vector<N>> phrases = group(notes, bpm);
     int end = 0;
     for (auto& n : notes) end = std::max(end, n.start + n.len);
-    int space = int(k[9]);
+    int space = int(k.space);
     size_t frames = size_t((long long)end * sr * 15 / bpm) + size_t(sr * (acoustics::space(space).rt60 * 0.8 + 0.7));
     std::vector<float> mix(frames * 2, 0.f);
     for (auto& p : phrases) instrument().render(mix, sr, p, bpm, k, curve, curveCount);
     instrument().resonator(sr)->process(mix);
-    acoustics::reverb(mix, sr, space, k[8]);
+    acoustics::reverb(mix, sr, space, k.reverbAmount);
     limit(mix);
     uint32_t data = uint32_t(frames * 4);
     std::vector<uint8_t> w(44 + data);

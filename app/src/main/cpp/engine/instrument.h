@@ -13,10 +13,10 @@ struct Resonator { virtual ~Resonator() = default; virtual void process(std::vec
 struct Instrument {
     virtual ~Instrument() = default;
     virtual std::unique_ptr<Resonator> resonator(int sr) const = 0;   // the instrument's body
-    virtual void render(std::vector<float>& bus, int sr, const std::vector<N>& line, int bpm, const float* k,
+    virtual void render(std::vector<float>& bus, int sr, const std::vector<N>& line, int bpm, const Params& k,
                         const int* curve, int curveCount,
                         std::vector<float>* trace = nullptr) const = 0;  // offline; trace = pitch only
-    virtual void perform(int sr, const std::vector<N>& line, const float* k, Sink& out) const = 0;   // live
+    virtual void perform(int sr, const std::vector<N>& line, const Params& k, Sink& out) const = 0;   // live
 };
 struct Violin : Instrument {
     struct Wood : Resonator {
@@ -25,11 +25,11 @@ struct Violin : Instrument {
         void process(std::vector<float>& m) override { body.process(m); }
     };
     std::unique_ptr<Resonator> resonator(int sr) const override { return std::make_unique<Wood>(sr); }
-    void render(std::vector<float>& bus, int sr, const std::vector<N>& line, int bpm, const float* k,
+    void render(std::vector<float>& bus, int sr, const std::vector<N>& line, int bpm, const Params& k,
                 const int* curve, int curveCount, std::vector<float>* trace) const override {
         phrase(bus, sr, line, bpm, k, curve, curveCount, static_cast<Offline*>(nullptr), trace);
     }
-    void perform(int sr, const std::vector<N>& line, const float* k, Sink& out) const override {
+    void perform(int sr, const std::vector<N>& line, const Params& k, Sink& out) const override {
         std::vector<float> none;
         phrase(none, sr, line, 120, k, nullptr, 0, &out);
     }

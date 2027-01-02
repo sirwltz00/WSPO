@@ -1220,7 +1220,7 @@ class MainActivity : ComponentActivity() {
         val selectedArts = selected.map { it.art }.distinct()
         val articulationLabel = when {
             selectedArts.size > 1 -> "Articulation: Mixed ▾"
-            selectedArts.single() < 0 -> "Articulation: Smart ▾"
+            (selectedArts.firstOrNull() ?: -1) < 0 -> "Articulation: Smart ▾"
             else -> "Articulation: ${ARTS[selectedArts.first()]} ▾"
         }
         Row(
