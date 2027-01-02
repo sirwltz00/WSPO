@@ -108,19 +108,19 @@ inline std::vector<Mode> bodyModes(int ch, double r) {
         modes.emplace_back(f, q, gain * dirWeight, r);
     };
 
-    // Region A (200-460 Hz): Broadened A0/CBR preserves C3/G3 warmth without hollowing 250-350 Hz (C4/D4).
-    add(212.0,  5.5,  1.05); // A0
-    add(305.0,  6.5,  0.54); // CBR
-    add(374.0,  8.5,  0.95); // B1-
-    add(446.0,  9.0,  1.08); // B1+
+    // Region A (200-460 Hz): Gently broadened A0/CBR preserves C3-D4 without thickening upper mids.
+    add(218.0,  7.2,  0.96); // A0
+    add(312.0,  9.0,  0.34); // CBR
+    add(376.0, 10.0,  0.88); // B1-
+    add(446.0, 10.0,  1.04); // B1+
 
-    // Region B (550-1200 Hz): Fuller alto wood chest core (565 inverted vs B1+ keeps C5 full).
-    add(565.0,  10.5, -0.52);
-    add(665.0,  11.5,  0.50);
-    add(775.0,  12.0,  0.46);
-    add(895.0,  12.5, -0.46);
-    add(1025.0, 13.5, -0.42);
-    add(1165.0, 14.0,  0.40);
+    // Region B (550-1200 Hz): Balanced alto wood core (565 inverted vs B1+ keeps C5 clear without mud).
+    add(565.0,  12.5, -0.44);
+    add(665.0,  13.5,  0.42);
+    add(775.0,  14.0,  0.40);
+    add(895.0,  14.5, -0.40);
+    add(1025.0, 15.5, -0.37);
+    add(1165.0, 16.0,  0.35);
 
     add(1315.0, 22.0,  0.40);
     add(1485.0, 23.0,  0.46);
@@ -156,9 +156,9 @@ struct Body {
     double airLp[2] = {}, airCoeff;
 
     explicit Body(int sr)
-        : sympDcCoeff(1.0 - std::exp(-2.0 * PI * 58.0 / sr)),
+        : sympDcCoeff(1.0 - std::exp(-2.0 * PI * 60.0 / sr)),
           sympPole(std::exp(-2.0 * PI * 6800.0 / sr)),
-          subCut{ViolinHighPass(72.0, 0.707, sr), ViolinHighPass(72.0, 0.707, sr)},
+          subCut{ViolinHighPass(85.0, 0.707, sr), ViolinHighPass(85.0, 0.707, sr)},
           bridgeDirectHp{ViolinHighPass(1850.0, 0.65, sr), ViolinHighPass(1850.0, 0.65, sr)},
           airCoeff(std::exp(-2.0 * PI * 11200.0 / sr)) {
         for (int i = 0; i < 4; ++i) {
@@ -169,12 +169,11 @@ struct Body {
         }
         for (int ch = 0; ch < 2; ++ch) {
             modes[ch] = bodyModes(ch, sr);
-            contour[ch].emplace_back(225.0,   1.10, 0.65, sr);
-            contour[ch].emplace_back(420.0,   0.45, 0.72, sr);
+            contour[ch].emplace_back(220.0,   0.45, 0.72, sr);
             contour[ch].emplace_back(780.0,   0.35, 0.72, sr);
-            contour[ch].emplace_back(1940.0,  0.75, 0.85, sr);
-            contour[ch].emplace_back(4600.0, -0.55, 0.75, sr);
-            contour[ch].emplace_back(7800.0, -2.20, 0.75, sr);
+            contour[ch].emplace_back(1940.0,  0.85, 0.85, sr);
+            contour[ch].emplace_back(4600.0, -0.50, 0.75, sr);
+            contour[ch].emplace_back(7800.0, -2.10, 0.75, sr);
         }
     }
 

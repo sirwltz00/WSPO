@@ -1,5 +1,5 @@
-// CELLO: its acoustic identity. C2 upward, large resonant body, strong low-mid wood core (215-540 Hz),
-// A0 near open C2 (~68 Hz, phase-opposed to B1 for full C2-B2 bass), B1+ (~174.6 Hz) passive wolf-tone bridge coupling,
+// CELLO: its acoustic identity. C2 upward, large resonant body, clear low-mid wood core (215-540 Hz),
+// A0 near open C2 (~68 Hz, phase-opposed to B1 for smooth C2-B2 bass), B1+ (~174.6 Hz) passive wolf-tone bridge coupling,
 // Cello Bridge Hill (~960 Hz), longer bow speak, slower spiccato/tremolo/trill/vibrato, heavy C2/G2 inertia,
 // 2x oversampled string waveguide, physical finger-slide & cross-string portamento mechanics, and sympathetic C2/G2/D3/A3 resonance.
 // Playing techniques live in articulations/bowed_strings.h.
@@ -31,7 +31,7 @@ const Style STYLE[15] = {
     {.115,.18,1,0,.60,.28,.80,.40,.82,.989}       // 14: TASTO
 };
 
-constexpr double BODY_GAIN = 0.76, FORCE_LO = 0.095, HIGH_EASE = 0.22;
+constexpr double BODY_GAIN = 0.78, FORCE_LO = 0.095, HIGH_EASE = 0.22;
 static_assert(sizeof(STYLE) / sizeof(STYLE[0]) == ART_COUNT - 1, "one style per playable articulation");
 constexpr Technique CELLO_TECHNIQUE = {0.112, 0.155, 5.5, 6.2, 0.16, 0.075, 0.42, 2.25, 65.41, 2.5};
 
@@ -98,9 +98,8 @@ inline double readDelay(const Delay& d, double delay) {
 }
 
 // Violoncello corpus & bridge radiativity model.
-// A0 (~68 Hz) has opposite polarity to B1-/B1+ (as in real cavity-plate radiation), preventing
-// destructive cancellation across D2-B2; 215-542 Hz supplies warm wooden fullness; and the
-// Cello Bridge Hill (~960 Hz) + upper clarity zone (~2.3 kHz) preserve bright string projection.
+// A0 (~68 Hz) has opposite polarity to B1-/B1+ to avoid destructive cancellation across D2-B2,
+// while restrained Qs and moderate gains in 108-542 Hz keep low-mid warmth clean without masking upper clarity.
 inline std::vector<Mode> bodyModes(int ch, double r) {
     const double side = ch == 0 ? -1.0 : 1.0;
     std::vector<Mode> modes;
@@ -115,19 +114,19 @@ inline std::vector<Mode> bodyModes(int ch, double r) {
         modes.emplace_back(f, q, gain * dirWeight, r);
     };
 
-    // Region A (60-190 Hz): Large-body signature modes.
-    add(68.0,   4.8, -1.10); // A0: broad Helmholtz cavity mode (phase-inverted vs B1 for full C2-B2 bass)
-    add(108.0,  6.8,  0.48); // CBR: fills G2-B2 baritone transition
-    add(136.0,  7.5,  1.02); // B1-: lower corpus bending/breathing mode
-    add(174.6,  9.0,  1.16); // B1+: strong main corpus mode & wolf resonance (~F3)
+    // Region A (60-190 Hz): Balanced large-body signature modes (no D2-B2 hole, no upper-bass mud).
+    add(68.0,   5.8, -0.92); // A0: Helmholtz cavity mode (phase-inverted vs B1 for clean C2-B2 bass)
+    add(108.0,  8.0,  0.34); // CBR: gently fills G2-B2 without thickening
+    add(136.0,  9.2,  0.86); // B1-: lower corpus bending/breathing mode
+    add(174.6, 10.5,  1.06); // B1+: main corpus mode & wolf resonance (~F3)
 
-    // Region B (210-560 Hz): Strong cello low-mid wood core.
-    add(215.0,  9.5, -0.74); // phase-opposed to B1+ keeps G3 (196 Hz) full
-    add(262.0, 10.5,  0.72);
-    add(318.0, 11.5,  0.64);
-    add(382.0, 12.0, -0.64);
-    add(456.0, 13.0, -0.58);
-    add(542.0, 13.5,  0.54);
+    // Region B (210-560 Hz): Clean cello low-mid wood core.
+    add(215.0, 12.0, -0.58); // phase-opposed to B1+ keeps G3 (196 Hz) clear
+    add(262.0, 13.0,  0.56);
+    add(318.0, 14.0,  0.50);
+    add(382.0, 14.5, -0.50);
+    add(456.0, 15.5, -0.46);
+    add(542.0, 16.0,  0.44);
 
     // Region C (630-1920 Hz): Vocal baritone/tenor projection & Cello Bridge Hill (~960 Hz).
     add(635.0,  20.5,  0.44);
@@ -170,7 +169,7 @@ struct Body {
     explicit Body(int sr)
         : sympDcCoeff(1.0 - std::exp(-2.0 * PI * 36.0 / sr)),
           sympPole(std::exp(-2.0 * PI * 6200.0 / sr)),
-          subCut{ViolinHighPass(32.0, 0.707, sr), ViolinHighPass(32.0, 0.707, sr)},
+          subCut{ViolinHighPass(36.0, 0.707, sr), ViolinHighPass(36.0, 0.707, sr)},
           bridgeDirectHp{ViolinHighPass(1450.0, 0.65, sr), ViolinHighPass(1450.0, 0.65, sr)},
           airCoeff(std::exp(-2.0 * PI * 10800.0 / sr)) {
         for (int i = 0; i < 4; ++i) {
@@ -181,12 +180,11 @@ struct Body {
         }
         for (int ch = 0; ch < 2; ++ch) {
             modes[ch] = bodyModes(ch, sr);
-            // Warm chest & low-mid wood core while keeping original ~1000 Hz Bridge Hill, ~2.85 kHz clarity & open treble.
-            contour[ch].emplace_back(145.0,   1.25, 0.60, sr);
-            contour[ch].emplace_back(320.0,   0.65, 0.68, sr);
-            contour[ch].emplace_back(1000.0,  0.70, 0.78, sr);
-            contour[ch].emplace_back(2850.0,  0.45, 0.70, sr);
-            contour[ch].emplace_back(6800.0, -0.95, 0.75, sr);
+            // Light low-end touch without 200-450 Hz buildup, keeping Bridge Hill & open treble brilliance forward.
+            contour[ch].emplace_back(165.0,   0.40, 0.68, sr);
+            contour[ch].emplace_back(1000.0,  0.75, 0.78, sr);
+            contour[ch].emplace_back(2850.0,  0.55, 0.70, sr);
+            contour[ch].emplace_back(6800.0, -0.85, 0.75, sr);
         }
     }
 
