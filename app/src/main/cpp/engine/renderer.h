@@ -25,8 +25,11 @@ inline void hold(int midi, int vel, int art, int sr, const Params& k, std::funct
 
 inline std::vector<N> readNotes(const int* d, int count, const float* bends) {
     std::vector<N> notes;
-    for (int i = 0; i + 6 < count; i += 7) {
-        notes.push_back({d[i], d[i+1], d[i+2], d[i+3], d[i+4], d[i+5], d[i+6]});
+    for (int i = 0; i + 8 < count; i += 9) {
+        N note{d[i], d[i+1], d[i+2], d[i+3], d[i+4], d[i+5], d[i+6]};
+        note.portamento = d[i+7];
+        note.effect = d[i+8];
+        notes.push_back(note);
         if (bends) { int c = int(*bends++); notes.back().bend = bends; notes.back().points = c; bends += 2 * c; }
     }
     return notes;
@@ -42,8 +45,8 @@ inline std::vector<float> pitchTrace(const int* d, int count, int bpm, const Par
     return out;
 }
 
-// data: {midi, startStep, lengthSteps, velocity, articulation, pan, track}*
-// k: dynamics, expression, vibrato depth, vibrato speed, pressure, position, brightness, glide, room
+// data: {midi, startStep, lengthSteps, velocity, articulation, pan, track, portamentoPreset, effect}*
+// k: dynamics, expression, pressure, position, brightness, reverb amount, room
 inline std::vector<uint8_t> renderWav(const int* d, int count, int bpm, int sr, const Params& k,
                                       const float* bends = nullptr, const int* curve = nullptr, int curveCount = 0) {
     std::vector<N> notes = readNotes(d, count, bends);

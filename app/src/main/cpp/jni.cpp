@@ -13,12 +13,12 @@ std::vector<float> floats(JNIEnv* e, jfloatArray a) {
     return v;
 }
 wspo::Params params(JNIEnv* e, jfloatArray a) { auto v = floats(e, a); return wspo::Params::from(v.data(), v.size()); }
-void array10(JNIEnv* e, jfloatArray a, float (&k)[10]) {
+void arrayParams(JNIEnv* e, jfloatArray a, float (&k)[wspo::Params::COUNT]) {
     wspo::Params d;
-    float base[10] = {d.dynamics, d.expression, d.vibratoDepth, d.vibratoSpeed, d.bowPressure, d.bowPosition,
-                      d.brightness, d.portamento, d.reverbAmount, 0};
+    float base[wspo::Params::COUNT] = {d.dynamics, d.expression, d.bowPressure, d.bowPosition,
+                                      d.brightness, d.reverbAmount, 0};
     auto v = floats(e, a);
-    for (size_t i = 0; i < 10; ++i) k[i] = i < v.size() ? v[i] : base[i];
+    for (size_t i = 0; i < wspo::Params::COUNT; ++i) k[i] = i < v.size() ? v[i] : base[i];
 }
 // Pitch points must hold, for each note, a count followed by that many pairs.
 const float* checked(const std::vector<float>& b, size_t notes) {
@@ -42,7 +42,7 @@ WSPO(jbyteArray, renderWav)(JNIEnv* env, jobject, jintArray notes, jint bpm, jin
     auto n = ints(env, notes), c = ints(env, curve);
     auto b = floats(env, bends);
     auto w = wspo::renderWav(n.data(), int(n.size()), bpm > 0 ? bpm : 120, sr > 0 ? sr : 48000, params(env, knobs),
-                             checked(b, n.size() / 7), c.data(), int(c.size()));
+                             checked(b, n.size() / 9), c.data(), int(c.size()));
     jbyteArray out = env->NewByteArray(jsize(w.size()));
     if (out) env->SetByteArrayRegion(out, 0, jsize(w.size()), reinterpret_cast<const jbyte*>(w.data()));
     return out;
@@ -62,13 +62,13 @@ WSPO(jfloatArray, pitchTrace)(JNIEnv* env, jobject, jintArray notes, jint bpm, j
     auto n = ints(env, notes);
     auto b = floats(env, bends);
     return toJava(env, wspo::pitchTrace(n.data(), int(n.size()), bpm > 0 ? bpm : 120, params(env, knobs),
-                                        checked(b, n.size() / 7)));
+                                        checked(b, n.size() / 9)));
 }
 WSPO(jint, noteOn)(JNIEnv* env, jobject, jint midi, jint vel, jint art, jfloatArray knobs) {
-    float k[10]; array10(env, knobs, k);
+    float k[wspo::Params::COUNT]; arrayParams(env, knobs, k);
     return live.noteOn(midi, vel, art, k);
 }
 WSPO(void, noteOff)(JNIEnv*, jobject, jint voice) { live.noteOff(voice); }
 WSPO(void, noteExpression)(JNIEnv*, jobject, jint voice, jfloat x) { live.expression(voice, x); }
-WSPO(void, controls)(JNIEnv* env, jobject, jfloatArray knobs) { float k[10]; array10(env, knobs, k); live.controls(k); }
+WSPO(void, controls)(JNIEnv* env, jobject, jfloatArray knobs) { float k[wspo::Params::COUNT]; arrayParams(env, knobs, k); live.controls(k); }
 WSPO(void, stopLive)(JNIEnv*, jobject) { live.stop(); }

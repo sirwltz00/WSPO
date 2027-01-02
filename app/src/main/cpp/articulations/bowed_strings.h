@@ -2,15 +2,17 @@
 // Owns HOW a bowed string is played: articulation list, Smart choice, slurs, bow gestures and intonation.
 // An instrument supplies WHAT it sounds like: its Style table (one row per articulation) and its Technique
 // values, so the same technique differs between instruments (a cello spiccato is slower and heavier).
-// Implemented: sustain, legato, vibrato, staccato, spiccato, detache, marcato, pizzicato, con sordino,
-// tremolo, trills, runs, col legno, sul ponticello, sul tasto, Smart.
+// User-facing articulations: sustain, legato, staccato, spiccato, detache, marcato, pizzicato,
+// con sordino, trills, runs, col legno, sul ponticello, sul tasto and Smart. Vibrato/Tremolo
+// enum slots remain reserved to preserve the instrument Style-table layout; the effects themselves
+// are selected per note and layered over an articulation.
 // Planned: grace notes, harmonics, portato, double stops.
 #pragma once
 #include "../engine/dsp.h"
 #include "../engine/note.h"
 namespace wspo {
 enum Art { SUSTAIN, LEGATO, VIBRATO, STACCATO, SPICCATO, DETACHE, MARCATO, PIZZICATO,
-           SORDINO, TREMOLO, TRILL, RUNS, COLLEGNO, PONTICELLO, TASTO, SMART };
+           SORDINO, TREMOLO, TRILL, RUNS, COLLEGNO, PONTICELLO, TASTO, SMART }; // VIBRATO/TREMOLO are reserved style slots
 constexpr int ART_COUNT = SMART + 1;   // Smart is resolved before any per-articulation table is read
 // att/rel seconds, hold = bowed share of the note, beta = bow position (0 = player setting).
 struct Style { double att, rel, hold, accent, vib, beta, press, bright, noise, ring; };
@@ -35,16 +37,29 @@ inline double trillOffset(int art, double since, const Technique& t) {
     if (phase < 1.0 - edge) return 2.0;
     return 2.0 * (1.0 - ease((phase - (1.0 - edge)) / (2.0 * edge)));
 }
-// Legato is a connected bow gesture, not an automatic glissando. With the Portamento
-// control at zero, only a tiny 3 ms pitch hand-off is used to avoid a discontinuity.
-// Raising the control adds an eased finger slide. variation is deliberately bounded
-// to +/-10% so repeated transitions are related but not mechanically identical.
+// Legato is a connected bow gesture. The note-level Auto/Slow/Medium/Fast choice
+// supplies a glide amount; variation is bounded to +/-10% so repeated transitions
+// remain related without sounding mechanically identical.
 inline double legatoTransitionTime(int semitones, float portamento, double variation = 1.0) {
     const double amount = std::clamp(double(portamento), 0.0, 1.0);
     if (amount < 0.025) return 0.003;
     const double interval = std::clamp(std::abs(semitones) / 7.0, 0.55, 1.45);
     const double base = 0.018 + 0.19 * std::pow(amount, 1.45) * interval;
     return base * std::clamp(variation, 0.90, 1.10);
+}
+// Auto scales the glide from the destination note's duration and pitch distance.
+// Short notes start around 25%, sustained notes approach 50%, and large jumps
+// deliberately sit in the 35-40% range. Explicit presets override the estimate.
+inline float portamentoAmount(const N& from, const N& to, int bpm) {
+    if (to.portamento == 0) return 0.65f; // Slow
+    if (to.portamento == 1) return 0.45f; // Medium
+    if (to.portamento == 2) return 0.25f; // Fast
+    const double seconds = std::max(0, to.len) * 15.0 / std::max(40, bpm);
+    const double duration = std::clamp((seconds - 0.55) / 0.85, 0.0, 1.0);
+    double amount = 0.25 + 0.25 * duration;
+    const int jump = std::abs(to.midi - from.midi);
+    if (jump >= 7) amount = std::clamp(0.35 + 0.005 * (jump - 7), 0.35, 0.40);
+    return float(amount);
 }
 inline double smootherStep(double x) {
     x = std::clamp(x, 0.0, 1.0);
@@ -131,7 +146,7 @@ inline void resolve(std::vector<N>& v, int bpm) {
         else if (n.len <= 2 && !after) n.art = n.vel >= 105 ? SPICCATO : STACCATO;
         else if (n.vel >= 112) n.art = MARCATO;
         else if (before) n.art = LEGATO;
-        else n.art = n.len >= 8 ? VIBRATO : DETACHE;
+        else n.art = n.len >= 8 ? SUSTAIN : DETACHE;
     }
 }
 
@@ -182,9 +197,12 @@ inline std::vector<std::vector<N>> group(std::vector<N>& notes, int bpm) {
 // For each note, the index of the note it is slurred from, or -1.
 inline std::vector<int> slurs(const int* d, int count, int bpm) {
     std::vector<N> notes;
-    for (int i = 0; i + 6 < count; i += 7) {
-        notes.push_back({d[i], d[i+1], d[i+2], d[i+3], d[i+4], d[i+5], d[i+6]});
-        notes.back().id = i / 7;
+    for (int i = 0; i + 8 < count; i += 9) {
+        N note{d[i], d[i+1], d[i+2], d[i+3], d[i+4], d[i+5], d[i+6]};
+        note.portamento = d[i+7];
+        note.effect = d[i+8];
+        note.id = i / 9;
+        notes.push_back(note);
     }
     size_t n = notes.size();
     std::vector<int> out(2 * n, -1);   // slur sources, then resolved articulations

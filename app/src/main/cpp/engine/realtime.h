@@ -136,7 +136,7 @@ public:
             v.tail.store(t + n, std::memory_order_release);
         }
         body->process(mix);
-        rooms[std::clamp(int(knobs[9].load()), 0, 2)]->process(mix);
+        rooms[std::clamp(int(knobs[6].load()), 0, 2)]->process(mix);
         limit(mix);
         std::copy(mix.begin(), mix.end(), out);
         return oboe::DataCallbackResult::Continue;

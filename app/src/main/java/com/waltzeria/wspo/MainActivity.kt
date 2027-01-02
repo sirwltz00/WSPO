@@ -50,6 +50,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -58,15 +59,25 @@ import org.json.JSONObject
 import kotlin.concurrent.thread
 
 data class Note(val midi: Int, val start: Int, val len: Int, val vel: Int = 90, val art: Int = -1, val pan: Int = 64,
-    val bend: List<Float> = emptyList()) // pitch line: (position 0..1, cents) pairs; empty = automatic
+    val bend: List<Float> = emptyList(), val portamento: Int = -1, val effect: Int = 0)
+// Articulation IDs deliberately retain the native bowed-string enum values; Vibrato and Tremolo
+// are note effects now, not selectable articulations.
+private val ART_OPTIONS = listOf(
+    "Sustain" to 0, "Legato" to 1, "Staccato" to 3, "Spiccato" to 4, "Détaché" to 5,
+    "Marcato" to 6, "Pizzicato" to 7, "Con sordino" to 8, "Trills" to 10, "Runs" to 11,
+    "Col legno" to 12, "Sul ponticello" to 13, "Sul tasto" to 14
+)
+private val ART_CODES = mapOf(0 to "Su", 1 to "Le", 3 to "St", 4 to "Sp", 5 to "Dé", 6 to "Ma",
+    7 to "Pz", 8 to "So", 10 to "Ti", 11 to "Ru", 12 to "CL", 13 to "SP", 14 to "ST")
+private fun artName(id: Int) = ART_OPTIONS.firstOrNull { it.second == id }?.first ?: "Smart"
+private val PORTAMENTO_OPTIONS = listOf("Auto" to -1, "Slow" to 0, "Medium" to 1, "Fast" to 2)
+private val EFFECT_OPTIONS = listOf("None" to 0, "Vibrato" to 1, "Tremolo" to 2)
+private val KNOBS = mapOf(0 to "Dynamics", 1 to "Expression", 4 to "Bow pressure", 5 to "Bow position",
+    6 to "Brightness", 7 to "Reverb amount")
+private val DEFAULTS = listOf(.7f, 1f, .4f, .5f, .5f, .5f, .6f, .25f)
 
 data class Clip(val id: Int, val track: Int, val start: Int, val len: Int, val notes: List<Note>, val expr: Map<Int, Int> = emptyMap())
 
-private val ARTS = listOf("Sustain", "Legato", "Vibrato", "Staccato", "Spiccato", "Détaché", "Marcato", "Pizzicato",
-    "Con sordino", "Tremolo", "Trills", "Runs", "Col legno", "Sul ponticello", "Sul tasto", "Smart")
-private val KNOBS = listOf("Dynamics", "Expression", "Vibrato depth", "Vibrato speed", "Bow pressure",
-    "Bow position", "Brightness", "Portamento", "Reverb amount")
-private val DEFAULTS = listOf(.7f, 1f, .4f, .5f, .5f, .5f, .6f, 0f, .25f)
 private val KEY = 44.dp
 // Same smooth cubic as the engine, so the drawn line is what is heard.
 private fun curveAt(p: FloatArray, t: Float): Float {
@@ -99,13 +110,56 @@ private const val HIGH = 108
 
 // Per-instrument settings. Keyboard, piano roll, MIDI import and playback read the range from here,
 // so a new instrument only needs a new entry.
-data class InstrumentSpec(val id: String, val name: String, val low: Int, val high: Int) {
+data class InstrumentSpec(
+    val id: String,
+    val name: String,
+    val category: String,
+    val low: Int,
+    val high: Int,
+    val implemented: Boolean = false
+) {
     fun playable(midi: Int) = midi in low..high
     fun fold(midi: Int): Int { var m = midi; while (m < low) m += 12; while (m > high) m -= 12; return m }
 }
-private val INSTRUMENTS = listOf(InstrumentSpec("violin", "Violin", 55, 100)) // G3..E7
+
+// This catalogue mirrors app/src/main/cpp/instruments/. Headers that are only design stubs
+// remain selectable and can have tracks/clips, but are marked as coming soon in the picker.
+private val INSTRUMENTS = listOf(
+    InstrumentSpec("cello", "Cello", "Bowed strings", 24, 108),
+    InstrumentSpec("double_bass", "Double Bass", "Bowed strings", 24, 108),
+    InstrumentSpec("viola", "Viola", "Bowed strings", 24, 108),
+    InstrumentSpec("violin", "Violin", "Bowed strings", 55, 100, implemented = true),
+
+    InstrumentSpec("euphonium", "Euphonium", "Brass", 24, 108),
+    InstrumentSpec("french_horn", "French Horn", "Brass", 24, 108),
+    InstrumentSpec("trombone", "Trombone", "Brass", 24, 108),
+    InstrumentSpec("trumpet", "Trumpet", "Brass", 24, 108),
+    InstrumentSpec("tuba", "Tuba", "Brass", 24, 108),
+
+    InstrumentSpec("electric_piano", "Electric Piano", "Keyboards", 24, 108),
+    InstrumentSpec("organ", "Organ", "Keyboards", 24, 108),
+    InstrumentSpec("piano", "Piano", "Keyboards", 24, 108),
+
+    InstrumentSpec("bass_drum", "Bass Drum", "Percussions", 24, 108),
+    InstrumentSpec("cymbals", "Cymbals", "Percussions", 24, 108),
+    InstrumentSpec("mallets", "Mallets", "Percussions", 24, 108),
+    InstrumentSpec("snare_drum", "Snare Drum", "Percussions", 24, 108),
+    InstrumentSpec("timpani", "Timpani", "Percussions", 24, 108),
+
+    InstrumentSpec("acoustic_guitar", "Acoustic Guitar", "Plucked strings", 24, 108),
+    InstrumentSpec("bass_guitar", "Bass Guitar", "Plucked strings", 24, 108),
+    InstrumentSpec("electric_guitar", "Electric Guitar", "Plucked strings", 24, 108),
+    InstrumentSpec("harp", "Harp", "Plucked strings", 24, 108),
+
+    InstrumentSpec("bassoon", "Bassoon", "Woodwinds", 24, 108),
+    InstrumentSpec("clarinet", "Clarinet", "Woodwinds", 24, 108),
+    InstrumentSpec("flute", "Flute", "Woodwinds", 24, 108),
+    InstrumentSpec("oboe", "Oboe", "Woodwinds", 24, 108)
+)
+private val INSTRUMENT_CATEGORIES = listOf(
+    "Bowed strings", "Brass", "Keyboards", "Percussions", "Plucked strings", "Woodwinds"
+)
 private val Off = Color(0xFF34373C)
-private val CODES = listOf("Su", "Le", "Vi", "St", "Sp", "Dé", "Ma", "Pz", "So", "Tr", "Ti", "Ru", "CL", "SP", "ST")
 private const val ROWS = HIGH - LOW + 1
 
 private val Black = Color(0xFF000000)
@@ -148,7 +202,15 @@ class MainActivity : ComponentActivity() {
     private var snap by mutableIntStateOf(1)
     private var lane by mutableIntStateOf(0) // 1 velocity, 2 pan, 3 articulation
     private val valueLane: Boolean get() = lane == 1 || lane == 2 || lane == 4
-    private val instrument get() = INSTRUMENTS[0]
+    private val instrumentTrackIds = mutableStateListOf<String>()
+    private var selectedTrack by mutableIntStateOf(0)
+    private fun instrumentForTrack(track: Int): InstrumentSpec {
+        val id = instrumentTrackIds.getOrNull(track) ?: "violin"
+        return INSTRUMENTS.firstOrNull { it.id == id } ?: INSTRUMENTS.first { it.id == "violin" }
+    }
+    private val instrument: InstrumentSpec
+        get() = instrumentForTrack(clips.firstOrNull { it.id == editing }?.track ?: selectedTrack)
+    private var showInstrumentPicker by mutableStateOf(false)
     private var floating by mutableStateOf(false)
     private var panelX by mutableFloatStateOf(120f)
     private var panelY by mutableFloatStateOf(10f)
@@ -166,7 +228,7 @@ class MainActivity : ComponentActivity() {
     private val undo = mutableStateListOf<List<Clip>>()
     private val redo = mutableStateListOf<List<Clip>>()
     private val clips = mutableStateListOf<Clip>()
-    private var tracks by mutableIntStateOf(1)
+    private var tracks by mutableIntStateOf(0)
     private var silent by mutableStateOf(setOf<Int>())
     private var editing by mutableStateOf<Int?>(null)
     private var chosen by mutableStateOf<Int?>(null)
@@ -210,10 +272,11 @@ class MainActivity : ComponentActivity() {
         name = newName
         editing = null; chosen = null; selected = setOf()
         notes.clear(); expr.clear(); clips.clear(); undo.clear(); redo.clear()
-        silent = setOf(); tracks = 1; bpm = 120
+        silent = setOf(); tracks = 0; instrumentTrackIds.clear(); selectedTrack = 0; bpm = 120
         DEFAULTS.forEachIndexed { i, d -> knobs[i] = d }
         space = 0; pitchTool = 0
         playhead = 0f; ax = 0f; ay = 0f
+        showRack = false; showKeys = false; showInstrumentPicker = false
         home = false
     }
 
@@ -242,6 +305,9 @@ class MainActivity : ComponentActivity() {
             reset(unique(f.nameWithoutExtension))
             if (tempo > 0) bpm = tempo.coerceIn(40, 240)
             tracks = parts.size
+            instrumentTrackIds.clear()
+            repeat(tracks) { instrumentTrackIds.add("violin") }
+            selectedTrack = 0
             parts.forEachIndexed { i, part ->
                 val end = part.maxOf { it.start + it.len }
                 clips.add(Clip(i + 1, i, 0, (end + 15) / 16 * 16, part.distinctBy { it.midi to it.start }))
@@ -327,8 +393,10 @@ class MainActivity : ComponentActivity() {
 
     private fun exportWav() {
         render { wav ->
+            val hasPlaceholders = clips.any { !instrumentForTrack(it.track).implemented && it.notes.isNotEmpty() }
             status = runCatching { File(dir("Exports"), "$name.wav").writeBytes(wav) }
-                .fold({ "$name.wav saved in Files, under Exports" }, { "Export failed: ${it.message}" })
+                .fold({ "$name.wav saved in Files, under Exports" + if (hasPlaceholders) " (coming-soon tracks skipped)" else "" },
+                    { "Export failed: ${it.message}" })
         }
     }
 
@@ -363,17 +431,21 @@ class MainActivity : ComponentActivity() {
 
     private fun render(done: (ByteArray) -> Unit) {
         val live = clips.filter { it.track !in silent }.sortedBy { it.start }
-        val sounding = live.flatMap { c -> c.notes.filter { it.start < c.len && instrument.playable(it.midi) }.map { c to it } }
+        val sounding = live.filter { instrumentForTrack(it.track).implemented }.flatMap { c ->
+            val spec = instrumentForTrack(c.track)
+            c.notes.filter { it.start < c.len && spec.playable(it.midi) }.map { c to it }
+        }
         val data = sounding.flatMap { (c, n) ->
-            listOf(n.midi, c.start + n.start, min(n.len, c.len - n.start), n.vel, n.art, n.pan, c.track)
+            listOf(n.midi, c.start + n.start, min(n.len, c.len - n.start), n.vel, n.art, n.pan, c.track, n.portamento, n.effect)
         }.toIntArray()
         val bends = sounding.flatMap { (_, n) -> listOf((n.bend.size / 2).toFloat()) + n.bend }.toFloatArray()
-        val curve = live.filter { it.expr.isNotEmpty() }.flatMap { c ->
+        val curve = live.filter { instrumentForTrack(it.track).implemented && it.expr.isNotEmpty() }.flatMap { c ->
             (0 until c.len).flatMap { listOf(c.track, c.start + it, c.expr[it] ?: 96) }
         }.toIntArray()
-        val sound = knobs.toFloatArray() + space.toFloat()
+        val sound = liveKnobs()
         val tempo = bpm
-        status = "Rendering…"
+        val hasPlaceholders = live.any { !instrumentForTrack(it.track).implemented && it.notes.isNotEmpty() }
+        status = if (hasPlaceholders) "Rendering… (coming-soon instruments are skipped)" else "Rendering…"
         thread {
             val result = runCatching { renderWav(data, tempo, SR, sound, bends, curve) }
             runOnUiThread { result.fold(done) { playing = false; status = "Render failed: ${it.message}" } }
@@ -392,7 +464,8 @@ class MainActivity : ComponentActivity() {
             frames = (wav.size - 44) / 4 - startFrame
             runCatching {
                 track = startTrack(wav, 44 + startFrame * 4)
-                status = "Playing"
+                val hasPlaceholders = clips.any { !instrumentForTrack(it.track).implemented && it.notes.isNotEmpty() }
+                status = if (hasPlaceholders) "Playing • coming-soon instruments are silent" else "Playing"
             }.onFailure { playing = false; status = "Audio failed: ${it.message}" }
         }
     }
@@ -426,13 +499,17 @@ class MainActivity : ComponentActivity() {
         val list = JSONArray()
         clips.forEach { c ->
             val n = JSONArray()
-            c.notes.forEach { n.put(JSONArray().put(it.midi).put(it.start).put(it.len).put(it.vel).put(it.art).put(it.pan).put(JSONArray(it.bend))) }
+            c.notes.forEach { n.put(JSONArray().put(it.midi).put(it.start).put(it.len).put(it.vel).put(it.art).put(it.pan)
+                .put(JSONArray(it.bend)).put(it.portamento).put(it.effect)) }
             list.put(JSONObject().put("id", c.id).put("track", c.track).put("start", c.start)
                 .put("len", c.len).put("notes", n)
                 .put("expr", JSONArray(c.expr.flatMap { listOf(it.key, it.value) })))
         }
-        val json = JSONObject().put("schema", 2).put("tempo", bpm).put("tracks", tracks)
-            .put("muted", JSONArray(silent.toList())).put("instrument", instrument.id).put("porta", 1).put("violin", JSONArray(knobs.map { it.toDouble() })).put("space", space).put("clips", list)
+        val json = JSONObject().put("schema", 4).put("tempo", bpm).put("tracks", tracks)
+            .put("instrumentTracks", JSONArray(instrumentTrackIds.toList()))
+            .put("muted", JSONArray(silent.toList())).put("instrument", instrument.id)
+            .put("soundSchema", 2).put("violin", JSONArray(knobs.map { it.toDouble() }))
+            .put("space", space).put("clips", list)
         runCatching {
             val tmp = File(dir("Projects"), "$name.tmp")
             tmp.writeText(json.toString())
@@ -445,12 +522,28 @@ class MainActivity : ComponentActivity() {
         val file = File(dir("Projects"), "$name.po")
         val json = JSONObject(if (file.exists()) file.readText() else "{}")
         bpm = json.optInt("tempo", 120).coerceIn(40, 240)
-        tracks = json.optInt("tracks", 1).coerceAtLeast(1)
+        tracks = json.optInt("tracks", if (json.has("clips") || json.has("notes")) 1 else 0).coerceAtLeast(0)
+        instrumentTrackIds.clear()
+        val savedInstruments = json.optJSONArray("instrumentTracks")
+        if (savedInstruments != null) {
+            for (i in 0 until savedInstruments.length()) {
+                val id = savedInstruments.optString(i, "violin")
+                instrumentTrackIds.add(if (INSTRUMENTS.any { it.id == id }) id else "violin")
+            }
+        }
+        while (instrumentTrackIds.size < tracks) instrumentTrackIds.add("violin")
+        if (instrumentTrackIds.size > tracks) tracks = instrumentTrackIds.size
+        selectedTrack = 0
         space = json.optInt("space", 0)
-        val oldSlide = !json.has("porta")
         val sound = json.optJSONArray("violin")
-        DEFAULTS.forEachIndexed { i, d -> knobs[i] = (sound?.optDouble(i, d.toDouble()) ?: d.toDouble()).toFloat() }
-        if (oldSlide) knobs[7] = 0f   // earlier projects stored a slide by default
+        if (json.optInt("soundSchema", 1) >= 2) {
+            DEFAULTS.forEachIndexed { i, d -> knobs[i] = (sound?.optDouble(i, d.toDouble()) ?: d.toDouble()).toFloat() }
+        } else {
+            // Older projects stored global controls as [dyn, expr, vib depth, vib speed,
+            // pressure, position, brightness, portamento, reverb]. Skip portamento.
+            for (i in 0..6) knobs[i] = (sound?.optDouble(i, DEFAULTS[i].toDouble()) ?: DEFAULTS[i].toDouble()).toFloat()
+            knobs[7] = (sound?.optDouble(8, DEFAULTS[7].toDouble()) ?: DEFAULTS[7].toDouble()).toFloat()
+        }
         val m = json.optJSONArray("muted") ?: JSONArray()
         silent = (0 until m.length()).map { m.getInt(it) }.toSet()
         clips.clear()
@@ -462,8 +555,11 @@ class MainActivity : ComponentActivity() {
                 val list = (0 until n.length()).map { k ->
                     val a = n.getJSONArray(k)
                     val b = a.optJSONArray(6) ?: JSONArray()
-                    Note(a.getInt(0), a.getInt(1), a.getInt(2), a.getInt(3), a.optInt(4, -1), a.optInt(5, 64),
-                        (0 until b.length()).map { b.getDouble(it).toFloat() })
+                    val oldArt = a.optInt(4, -1)
+                    val migratedArt = if (oldArt == 2 || oldArt == 9) 0 else oldArt
+                    val legacyEffect = when (oldArt) { 2 -> 1; 9 -> 2; else -> 0 }
+                    Note(a.getInt(0), a.getInt(1), a.getInt(2), a.getInt(3), migratedArt, a.optInt(5, 64),
+                        (0 until b.length()).map { b.getDouble(it).toFloat() }, a.optInt(7, -1), a.optInt(8, legacyEffect))
                 }
                 val x = o.optJSONArray("expr") ?: JSONArray()
                 clips.add(Clip(o.getInt("id"), o.getInt("track"), o.getInt("start"), o.getInt("len"), list,
@@ -495,6 +591,7 @@ class MainActivity : ComponentActivity() {
 
     private fun openClip(id: Int) {
         editing = id
+        selectedTrack = clips.firstOrNull { it.id == id }?.track ?: selectedTrack
         chosen = null
         box = null
         panX = 0f
@@ -502,6 +599,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun addClip(track: Int, start: Int): Int {
+        selectedTrack = track
         val id = (clips.maxOfOrNull { it.id } ?: 0) + 1
         arrange { clips.add(Clip(id, track, start, 16, emptyList())) }
         return id
@@ -521,6 +619,18 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun edit(action: () -> Unit) { halt(); action(); save() }
+
+    private fun addInstrumentTrack(spec: InstrumentSpec) {
+        halt()
+        instrumentTrackIds.add(spec.id)
+        tracks = instrumentTrackIds.size
+        selectedTrack = tracks - 1
+        editing = null
+        chosen = null
+        selected = setOf()
+        status = if (spec.implemented) "Added ${spec.name} track" else "Added ${spec.name} track • instrument coming soon"
+        save()
+    }
 
     private fun newTrack() = AudioTrack.Builder()
         .setAudioFormat(AudioFormat.Builder().setSampleRate(SR)
@@ -548,9 +658,13 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun audition(midi: Int) {
+        if (!instrument.implemented) {
+            status = "${instrument.name} is listed, but its sound engine is coming soon"
+            return
+        }
         if (track != null) return
         thread {
-            val wav = renderWav(intArrayOf(midi, 0, 4, 90, brush, 64, 0), 120, SR, knobs.toFloatArray() + space.toFloat(), FloatArray(1), IntArray(0))
+            val wav = renderWav(intArrayOf(midi, 0, 4, 90, brush, 64, 0, -1, 0), 120, SR, liveKnobs(), FloatArray(1), IntArray(0))
             runOnUiThread { runCatching { preview?.release(); preview = startTrack(wav, 44) } }
         }
     }
@@ -643,11 +757,14 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun bendOf(n: Note): FloatArray =
-        if (n.bend.isEmpty()) autoBend(n.midi, n.start + offset, n.len, n.art, bpm, knobs[2], knobs[3])
-        else n.bend.toFloatArray()
+        if (n.bend.isEmpty()) {
+            val bendArt = if (n.effect == 1 && n.art != 7 && n.art != 12) 2 else n.art
+            autoBend(n.midi, n.start + offset, n.len, bendArt, bpm,
+                if (bendArt == 2) knobs[2] else 0f, knobs[3])
+        } else n.bend.toFloatArray()
 
     private fun slurInfo() =
-        slurs(notes.flatMap { listOf(it.midi, it.start, it.len, it.vel, it.art, 64, 0) }.toIntArray(), bpm)
+        slurs(notes.flatMap { listOf(it.midi, it.start, it.len, it.vel, it.art, 64, 0, it.portamento, it.effect) }.toIntArray(), bpm)
 
     private suspend fun AwaitPointerEventScope.pitchGesture(down: PointerInputChange) {
         val keys = KEYS.toPx()
@@ -891,6 +1008,8 @@ class MainActivity : ComponentActivity() {
         fun stepAt(x: Float) = (x - left + ax) / sw
         val row = floor((pos.y - top + ay) / lane).toInt()
         val step = stepAt(pos.x)
+        if (tracks == 0) return@awaitEachGesture
+        if (row in 0 until tracks) selectedTrack = row
         if (pos.y < top) {
             val resume = playing
             halt()
@@ -932,10 +1051,8 @@ class MainActivity : ComponentActivity() {
                 save()
             }
         } else if (mode == 2) arrangerMove()
-        else if (row == tracks && mode == 1) {
-            tracks++
-            save()
-        } else if (row >= 0 && row < tracks) {
+        else if (row >= 0 && row < tracks) {
+            selectedTrack = row
             if (head) {
                 if (mode == 1 && pos.x > left - 52.dp.toPx()) {
                     halt()
@@ -976,9 +1093,18 @@ class MainActivity : ComponentActivity() {
             }
             if (showRack && floating) Rack(Modifier.offset { IntOffset(panelX.roundToInt(), panelY.roundToInt()) }
                 .width(320.dp).heightIn(max = 290.dp))
+                Box(Modifier.align(Alignment.BottomEnd).padding(18.dp).size(60.dp)
+                    .clip(RoundedCornerShape(19.dp)).background(Cerulean)
+                    .clickable { showInstrumentPicker = true }, Alignment.Center) {
+                    Text("+", color = Black, fontSize = 34.sp, fontWeight = FontWeight.Medium)
+                }
             }
             if (showKeys) Keyboard()
             BottomBar()
+            if (showInstrumentPicker) InstrumentPicker(
+                onDismiss = { showInstrumentPicker = false },
+                onChoose = { spec -> addInstrumentTrack(spec); showInstrumentPicker = false }
+            )
         }
     }
 
@@ -1065,9 +1191,10 @@ class MainActivity : ComponentActivity() {
                         drawRoundRect(TrackColors[c.track % 4].copy(alpha = if (c.track in silent) 0.15f else 0.45f),
                             at, dim, CornerRadius(8f))
                         if (c.id == chosen) drawRoundRect(Ice, at, dim, CornerRadius(8f), style = Stroke(4f))
+                        val spec = instrumentForTrack(c.track)
                         c.notes.forEach { n ->
                             if (n.start < c.len) drawRect(Ice,
-                                Offset(at.x + n.start * sw, at.y + 4 + (instrument.high - n.midi) * (dim.height - 10) / (instrument.high - instrument.low + 1)),
+                                Offset(at.x + n.start * sw, at.y + 4 + (spec.high - n.midi) * (dim.height - 10) / (spec.high - spec.low + 1)),
                                 Size(max(2f, min(n.len, c.len - n.start) * sw - 1), 4f))
                         }
                         drawRect(Ice, Offset(at.x + dim.width - 8, at.y + 10), Size(3f, dim.height - 20))
@@ -1078,18 +1205,15 @@ class MainActivity : ComponentActivity() {
                         val y = top + t * lane - ay
                         drawRect(Panel, Offset(0f, y), Size(left, lane - 2))
                         drawRect(TrackColors[t % 4], Offset(0f, y), Size(6.dp.toPx(), lane - 2))
-                        drawText(measurer.measure("Violin ${t + 1}", TextStyle(color = Color.White, fontSize = 13.sp)),
+                        drawText(measurer.measure("${instrumentForTrack(t).name} ${t + 1}", TextStyle(color = Color.White, fontSize = 13.sp)),
                             topLeft = Offset(14.dp.toPx(), y + 22.dp.toPx()))
                         val box = Offset(left - 48.dp.toPx(), y + 12.dp.toPx())
                         drawRoundRect(if (t in silent) Danger else Raised, box, Size(40.dp.toPx(), 40.dp.toPx()), CornerRadius(8f))
                         drawText(measurer.measure("M", TextStyle(color = Color.White, fontSize = 14.sp)),
                             topLeft = Offset(box.x + 14.dp.toPx(), box.y + 11.dp.toPx()))
                     }
-                    val y = top + tracks * lane - ay
-                    drawText(measurer.measure("+ Add track", TextStyle(color = Ice, fontSize = 13.sp)),
-                        topLeft = Offset(14.dp.toPx(), y + 20.dp.toPx()))
                 }
-                if (clips.isEmpty()) drawText(
+                if (clips.isEmpty() && tracks > 0) drawText(
                     measurer.measure("Tap a lane to add a clip. Double-tap the clip to write notes.",
                         TextStyle(color = Muted, fontSize = 13.sp)),
                     topLeft = Offset(left + 16.dp.toPx(), top + 22.dp.toPx()))
@@ -1097,6 +1221,13 @@ class MainActivity : ComponentActivity() {
                     val line = x(playhead)
                     drawLine(Color.White, Offset(line, 0f), Offset(line, size.height), 3f)
                     drawCircle(Cerulean, 8.dp.toPx(), Offset(line, 7.dp.toPx()))
+                }
+            }
+            if (tracks == 0) {
+                Column(Modifier.align(Alignment.Center).padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Your project is empty", color = Color.White, fontSize = 19.sp, fontWeight = FontWeight.SemiBold)
+                    Text("Add an instrument to create your first track.", color = Muted, fontSize = 13.sp)
                 }
             }
             ClipBar(Modifier.align(Alignment.BottomCenter))
@@ -1143,7 +1274,9 @@ class MainActivity : ComponentActivity() {
             verticalAlignment = Alignment.CenterVertically) {
             Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), Arrangement.spacedBy(8.dp)) {
                 Chip("☰ Files") { halt(); stamp++; home = true }
-                Chip("Violin", showRack) { showRack = !showRack }
+                Chip(if (tracks == 0) "Instrument" else instrument.name, showRack, enabled = tracks > 0) {
+                    showRack = !showRack
+                }
                 Chip("Keys", showKeys) { showKeys = !showKeys; if (!showKeys) stopLive() }
                 Chip("↶ Undo", enabled = undo.isNotEmpty()) { history(undo, redo) }
                 Chip("↷ Redo", enabled = redo.isNotEmpty()) { history(redo, undo) }
@@ -1160,6 +1293,54 @@ class MainActivity : ComponentActivity() {
                     Text("$bpm BPM", fontSize = 13.sp)
                     Chip("+") { edit { bpm = (bpm + 5).coerceAtMost(240) } }
                     Chip("Export WAV", enabled = clips.any { it.notes.isNotEmpty() }) { exportWav() }
+                }
+            }
+        }
+    }
+
+    @Composable
+    private fun InstrumentPicker(onDismiss: () -> Unit, onChoose: (InstrumentSpec) -> Unit) {
+        var category by remember { mutableStateOf(INSTRUMENT_CATEGORIES.first()) }
+        val visible = INSTRUMENTS.filter { it.category == category }
+        Dialog(onDismissRequest = onDismiss) {
+            Surface(
+                modifier = Modifier.fillMaxWidth().widthIn(max = 560.dp),
+                color = Panel,
+                shape = RoundedCornerShape(22.dp)
+            ) {
+                Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text("Add instrument", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                            Text("Choose a family, then add an instrument track.", color = Muted, fontSize = 12.sp)
+                        }
+                        Chip("✕", onClick = onDismiss)
+                    }
+                    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        INSTRUMENT_CATEGORIES.forEach { item ->
+                            Chip(item, active = category == item) { category = item }
+                        }
+                    }
+                    Column(Modifier.fillMaxWidth().heightIn(max = 390.dp).verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                        visible.forEach { spec ->
+                            Row(
+                                Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Raised)
+                                    .clickable { onChoose(spec) }.padding(horizontal = 14.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                    Text(spec.name, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                                    Text(if (spec.implemented) "Sound engine available" else "Coming soon · track placeholder",
+                                        color = if (spec.implemented) Cerulean else Muted, fontSize = 11.sp)
+                                }
+                                Text("＋", color = Cerulean, fontSize = 22.sp)
+                            }
+                        }
+                    }
+                    Text("${INSTRUMENTS.size} instruments · ${INSTRUMENTS.count { it.implemented }} sound engine currently available",
+                        color = Muted, fontSize = 11.sp)
                 }
             }
         }
@@ -1217,28 +1398,51 @@ class MainActivity : ComponentActivity() {
     @Composable
     private fun SelectionBar(modifier: Modifier) {
         var articulationMenu by remember { mutableStateOf(false) }
+        var portamentoMenu by remember { mutableStateOf(false) }
+        var effectsMenu by remember { mutableStateOf(false) }
         val selectedArts = selected.map { it.art }.distinct()
-        val articulationLabel = when {
-            selectedArts.size > 1 -> "Articulation: Mixed ▾"
-            (selectedArts.firstOrNull() ?: -1) < 0 -> "Articulation: Smart ▾"
-            else -> "Articulation: ${ARTS[selectedArts.first()]} ▾"
-        }
+        val selectedPortamento = selected.map { it.portamento }.distinct()
+        val selectedEffects = selected.map { it.effect }.distinct()
+        val articulationLabel = if (selectedArts.size > 1) "Articulation: Mixed ▾"
+            else "Articulation: ${artName(selectedArts.firstOrNull() ?: -1)} ▾"
+        val portamentoLabel = if (selectedPortamento.size > 1) "Portamento: Mixed ▾"
+            else "Portamento: ${PORTAMENTO_OPTIONS.firstOrNull { it.second == (selectedPortamento.firstOrNull() ?: -1) }?.first ?: "Auto"} ▾"
+        val effectsLabel = if (selectedEffects.size > 1) "Effects: Mixed ▾"
+            else "Effects: ${EFFECT_OPTIONS.firstOrNull { it.second == (selectedEffects.firstOrNull() ?: 0) }?.first ?: "None"} ▾"
         Row(
-            modifier.padding(4.dp).background(Panel, RoundedCornerShape(8.dp))
+            modifier.horizontalScroll(rememberScrollState()).padding(4.dp).background(Panel, RoundedCornerShape(8.dp))
                 .border(1.dp, Cerulean, RoundedCornerShape(8.dp)).padding(4.dp),
             Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically
         ) {
             Box {
                 Chip(articulationLabel) { articulationMenu = true }
                 DropdownMenu(expanded = articulationMenu, onDismissRequest = { articulationMenu = false }) {
-                    ARTS.indices.forEach { art ->
+                    (listOf("Smart" to -1) + ART_OPTIONS).forEach { (label, id) ->
                         DropdownMenuItem(
-                            text = { Text(ARTS[art], color = if (selectedArts.size == 1 && selectedArts.first() == (if (art == 15) -1 else art)) Cerulean else Color.White) },
-                            onClick = {
-                                val value = if (art == 15) -1 else art
-                                transform { it.copy(art = value) }
-                                articulationMenu = false
-                            }
+                            text = { Text(label, color = if (selectedArts.size == 1 && selectedArts.first() == id) Cerulean else Color.White) },
+                            onClick = { transform { it.copy(art = id) }; articulationMenu = false }
+                        )
+                    }
+                }
+            }
+            Box {
+                Chip(portamentoLabel) { portamentoMenu = true }
+                DropdownMenu(expanded = portamentoMenu, onDismissRequest = { portamentoMenu = false }) {
+                    PORTAMENTO_OPTIONS.forEach { (label, id) ->
+                        DropdownMenuItem(
+                            text = { Text(label, color = if (selectedPortamento.size == 1 && selectedPortamento.first() == id) Cerulean else Color.White) },
+                            onClick = { transform { it.copy(portamento = id) }; portamentoMenu = false }
+                        )
+                    }
+                }
+            }
+            Box {
+                Chip(effectsLabel) { effectsMenu = true }
+                DropdownMenu(expanded = effectsMenu, onDismissRequest = { effectsMenu = false }) {
+                    EFFECT_OPTIONS.forEach { (label, id) ->
+                        DropdownMenuItem(
+                            text = { Text(label, color = if (selectedEffects.size == 1 && selectedEffects.first() == id) Cerulean else Color.White) },
+                            onClick = { transform { it.copy(effect = id) }; effectsMenu = false }
                         )
                     }
                 }
@@ -1266,9 +1470,11 @@ class MainActivity : ComponentActivity() {
         // recomputed by the engine whenever a note, its pitch line or a playing control changes
         val trace by remember {
             derivedStateOf {
-                pitchTrace(notes.flatMap { listOf(it.midi, it.start + offset, it.len, it.vel, it.art, 64, 0) }.toIntArray(),
-                    bpm, knobs.toFloatArray() + space.toFloat(),
-                    notes.flatMap { listOf((it.bend.size / 2).toFloat()) + it.bend }.toFloatArray())
+                if (instrument.implemented) pitchTrace(
+                    notes.flatMap { listOf(it.midi, it.start + offset, it.len, it.vel, it.art, 64, 0, it.portamento, it.effect) }.toIntArray(),
+                    bpm, liveKnobs(),
+                    notes.flatMap { listOf((it.bend.size / 2).toFloat()) + it.bend }.toFloatArray()
+                ) else FloatArray(0)
             }
         }
         Box(modifier) {
@@ -1319,10 +1525,10 @@ class MainActivity : ComponentActivity() {
                             x(it.start + points[j] * it.len), y(it.midi) + rh / 2 - points[j + 1] / 100f * rh))
                     }
                     notes.forEach {
-                        if (it.art in 0..14) { // manual articulation, attached to its note
+                        if (ART_CODES.containsKey(it.art)) { // manual articulation, attached to its note
                             val dot = Offset(x(it.start.toFloat()) + 10.dp.toPx(), y(it.midi) + rh / 2)
                             drawCircle(Black, 9.dp.toPx(), dot)
-                            val code = measurer.measure(CODES[it.art], TextStyle(color = Ice, fontSize = 8.sp))
+                            val code = measurer.measure(ART_CODES.getValue(it.art), TextStyle(color = Ice, fontSize = 8.sp))
                             drawText(code, topLeft = dot - Offset(code.size.width / 2f, code.size.height / 2f))
                         }
                     }
@@ -1377,7 +1583,7 @@ class MainActivity : ComponentActivity() {
     private external fun controls(knobs: FloatArray)
     private external fun stopLive()
     private external fun pitchTrace(notes: IntArray, bpm: Int, knobs: FloatArray, bends: FloatArray): FloatArray
-    private fun liveKnobs() = knobs.toFloatArray() + space.toFloat()
+    private fun liveKnobs() = floatArrayOf(knobs[0], knobs[1], knobs[4], knobs[5], knobs[6], knobs[7], space.toFloat())
 
     @Composable
     private fun Keyboard() {
@@ -1400,17 +1606,18 @@ class MainActivity : ComponentActivity() {
                                 val first = awaitFirstDown()
                                 down = true
                                 // lower on the key = stronger; then slide down to swell, up to fade
-                                val voice = noteOn(m, (40 + 87 * first.position.y / size.height).toInt().coerceIn(40, 127),
-                                    brush, liveKnobs())
+                                val voice = if (instrument.implemented) noteOn(
+                                    m, (40 + 87 * first.position.y / size.height).toInt().coerceIn(40, 127), brush, liveKnobs()
+                                ) else -1
                                 try {
                                     while (true) {
                                         val change = awaitPointerEvent(PointerEventPass.Final).changes
                                             .firstOrNull { it.id == first.id } ?: break
                                         if (!change.pressed || change.isConsumed) break
                                         val slide = (change.position.y - first.position.y) / size.height
-                                        if (abs(slide) > 0.05f) noteExpression(voice, (1f + slide).coerceIn(0.15f, 1.3f))
+                                        if (voice >= 0 && abs(slide) > 0.05f) noteExpression(voice, (1f + slide).coerceIn(0.15f, 1.3f))
                                     }
-                                } finally { noteOff(voice); down = false }
+                                } finally { if (voice >= 0) noteOff(voice); down = false }
                             }
                         }, Alignment.BottomCenter) {
                         if (m % 12 == 0) Text(name(m), color = Color.DarkGray, fontSize = 10.sp)
@@ -1436,8 +1643,9 @@ class MainActivity : ComponentActivity() {
 
     private fun setArt(a: Int) {
         val current = if (selected.isEmpty()) brush else selected.first().art
-        brush = if (a == 15 || a == current) -1 else a
-        if (selected.isNotEmpty()) transform { it.copy(art = brush) }
+        val value = if (a == current) -1 else a
+        brush = value
+        if (selected.isNotEmpty()) transform { it.copy(art = value) }
     }
 
     @Composable
@@ -1456,7 +1664,7 @@ class MainActivity : ComponentActivity() {
                 val angle = (135f + 270f * knobs[i]) * PI.toFloat() / 180f
                 drawLine(Color.White, center, center + Offset(cos(angle), sin(angle)) * (size.width * 0.34f), 3.dp.toPx())
             }
-            Text("${KNOBS[i]}\n${(knobs[i] * 100).toInt()}", color = Muted, fontSize = 9.sp, lineHeight = 11.sp,
+            Text("${KNOBS.getValue(i)}\n${(knobs[i] * 100).toInt()}", color = Muted, fontSize = 9.sp, lineHeight = 11.sp,
                 textAlign = TextAlign.Center)
         }
     }
@@ -1480,15 +1688,15 @@ class MainActivity : ComponentActivity() {
                 Chip("✕") { showRack = false }
             }
             Column(Modifier.verticalScroll(rememberScrollState()).padding(8.dp), Arrangement.spacedBy(6.dp)) {
-                Chip("Articulation: ${ARTS[if (art < 0) 15 else art]} ▾") { menu = !menu }
+                Chip("Articulation: ${artName(art)} ▾") { menu = !menu }
                 if (menu) Column(Modifier.fillMaxWidth().heightIn(max = 180.dp).background(Raised)
                     .verticalScroll(rememberScrollState())) {
-                    (listOf(15) + (0..14)).forEach { a ->
-                        Text(ARTS[a], Modifier.fillMaxWidth().clickable { setArt(a); menu = false }.padding(12.dp),
-                            color = if ((if (art < 0) 15 else art) == a) Cerulean else Color.White, fontSize = 13.sp)
+                    (listOf("Smart" to -1) + ART_OPTIONS).forEach { (label, id) ->
+                        Text(label, Modifier.fillMaxWidth().clickable { setArt(id); menu = false }.padding(12.dp),
+                            color = if (art == id) Cerulean else Color.White, fontSize = 13.sp)
                     }
                 }
-                listOf(listOf(0, 1, 2), listOf(3, 4, 5), listOf(6, 7, 8)).forEach { row ->
+                listOf(listOf(0, 1, 4), listOf(5, 6, 7)).forEach { row ->
                     Row { row.forEach { Knob(it, Modifier.weight(1f)) } }
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
