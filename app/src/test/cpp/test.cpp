@@ -31,7 +31,7 @@ int main() {
     };
     auto rms = [](const std::vector<float>& a) { double e = 0; for (float x : a) e += x * x; return std::sqrt(e / a.size()); };
     for (int m : {55, 62, 69, 76, 84, 88, 96, 100}) {
-        auto a = render({m, 0, 8, 90, 0, 64, 0}, 0);
+        auto a = render({m, 0, 8, 90, 0, 64, 0, -1, 0}, 0);
         double f = wspo::midiHz(m), sub = mag(a, .5 * f) + mag(a, 1.5 * f) + mag(a, 2.5 * f);
         double ratio = sub / (mag(a, f) + mag(a, 2 * f) + mag(a, 3 * f));
         const int pitchError = cents(a, f);
@@ -45,16 +45,16 @@ int main() {
         if (m < 88) assert(ratio < 0.2);
     }
     const float up[] = {2, 0, 50, 1, 50};   // a drawn +50 cent line must be heard
-    int bent = cents(render({69, 0, 8, 90, 0, 64, 0}, 0, up), 440);
+    int bent = cents(render({69, 0, 8, 90, 0, 64, 0, -1, 0}, 0, up), 440);
     fprintf(stderr, "bent %d\n", bent); assert(bent > 40 && bent < 64);
-    for (int art = 0; art < 16; ++art) for (float x : render({69, 0, 4, 100, art, 64, 0}, 0)) assert(std::fabs(x) < .999);
-    double soft = rms(render({69, 0, 8, 90, 0, 64, 0}, 0, nullptr, {0, 0, 30})), full = rms(render({69, 0, 8, 90, 0, 64, 0}, 0));
+    for (int art = 0; art < 16; ++art) for (float x : render({69, 0, 4, 100, art, 64, 0, -1, 0}, 0)) assert(std::fabs(x) < .999);
+    double soft = rms(render({69, 0, 8, 90, 0, 64, 0, -1, 0}, 0, nullptr, {0, 0, 30})), full = rms(render({69, 0, 8, 90, 0, 64, 0, -1, 0}, 0));
     fprintf(stderr, "expression %.4f %.4f\n", soft, full); assert(soft < full * 0.7);
-    std::vector<int> chord; for (int m : {55, 62, 69, 76, 79, 83}) for (int x : {m, 0, 8, 127, 6, 64, 0}) chord.push_back(x);
+    std::vector<int> chord; for (int m : {55, 62, 69, 76, 79, 83}) for (int x : {m, 0, 8, 127, 6, 64, 0, -1, 0}) chord.push_back(x);
     for (float x : render(chord, 0)) assert(std::fabs(x) < .999);
-    assert(rms(render({69, 0, 4, 90, 0, 0, 0}, 0)) > rms(render({69, 0, 4, 90, 0, 0, 0}, 1)) * 1.3);
-    const int two[] = {69,0,4,90,1,64,0, 71,4,4,90,1,64,0};
-    assert(wspo::slurs(two, 14, 120)[1] == 0);
+    assert(rms(render({69, 0, 4, 90, 0, 0, 0, -1, 0}, 0)) > rms(render({69, 0, 4, 90, 0, 0, 0, -1, 0}, 1)) * 1.3);
+    const int two[] = {69,0,4,90,1,64,0,-1,0, 71,4,4,90,1,64,0,-1,0};
+    assert(wspo::slurs(two, 18, 120)[1] == 0);
     // Pure slurred legato should not inherit an audible portamento. Deliberate
     // portamento remains available and its randomized duration is bounded to +/-10%.
     assert(std::abs(wspo::legatoTransitionTime(7, 0.0f, 0.9) - 0.003) < 1e-9);
@@ -63,7 +63,7 @@ int main() {
     const double glideLo = wspo::legatoTransitionTime(7, 0.5f, 0.9);
     const double glideHi = wspo::legatoTransitionTime(7, 0.5f, 1.1);
     assert(glideHi > glideLo && glideLo > 0.02 && glideHi < 0.2);
-    std::vector<int> slurred = {55,0,8,90,1,64,0, 59,8,8,92,1,64,0, 62,16,8,94,1,64,0};
+    std::vector<int> slurred = {55,0,8,90,1,64,0,-1,0, 59,8,8,92,1,64,0,-1,0, 62,16,8,94,1,64,0,-1,0};
     auto connected = render(slurred, 0);
     assert(rms(connected) > 0.001);
     for (float x : connected) assert(std::isfinite(x) && std::fabs(x) < .999);
@@ -76,12 +76,12 @@ int main() {
     fprintf(stderr, "held %.1f s level %.3f\n", got / double(sr), late);
     assert(got > sr * 20 && got < sr * 24 && late > 0.02);
     {   // finite, no DC offset on the lowest string
-        auto a = render({55, 0, 16, 90, 0, 64, 0}, 0);
+        auto a = render({55, 0, 16, 90, 0, 64, 0, -1, 0}, 0);
         double mean = 0; for (float x : a) { assert(std::isfinite(x)); mean += x; }
         assert(std::fabs(mean / a.size()) < 0.005);
     }
     {   // a legato change must not click
-        auto a = render({69, 0, 8, 95, 1, 64, 0, 71, 8, 8, 95, 1, 64, 0}, 0);
+        auto a = render({69, 0, 8, 95, 1, 64, 0, -1, 0, 71, 8, 8, 95, 1, 64, 0, -1, 0}, 0);
         float joint = 0, steady = 0;
         for (int i = sr / 2; i < sr - 2400; ++i) steady = std::max(steady, std::fabs(a[i] - a[i - 1]));
         for (int i = sr - 240; i < sr + 2400; ++i) joint = std::max(joint, std::fabs(a[i] - a[i - 1]));
@@ -92,7 +92,7 @@ int main() {
         wspo::hold(69, 90, 0, sr, k, [&](std::vector<float>& b) {
             for (size_t i = 0; i < b.size(); i += 2) held.push_back(b[i]);
             return held.size() > size_t(sr * 3) ? 2 : 0; });
-        auto off = render({69, 0, 24, 90, 0, 64, 0}, 0);
+        auto off = render({69, 0, 24, 90, 0, 64, 0, -1, 0}, 0);
         double a = 0, b = 0; for (int i = sr; i < 2 * sr; ++i) { a += held[i] * held[i]; b += off[i] * off[i]; }
         fprintf(stderr, "live/offline %.2f\n", std::sqrt(a / b)); assert(a > b * 0.25 && a < b * 4);
     }
