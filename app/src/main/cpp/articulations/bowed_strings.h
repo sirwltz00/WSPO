@@ -28,8 +28,6 @@ inline double smootherStep(double x) {
 }
 inline double trillOffset(int art, double since, const Technique& t) {
     if (art != TRILL) return 0.0;
-    // Alternate the upper note with short eased finger changes instead of a hard
-    // square-wave semitone jump. This keeps trills articulated without sounding gated.
     const double phase = std::fmod(std::max(0.0, since) * t.trillHz, 1.0);
     constexpr double edge = 0.042;
     if (phase < 0.5 - edge) return 0.0;
@@ -64,7 +62,9 @@ inline float portamentoAmount(const N& from, const N& to, int bpm) {
     return float(amount);
 }
 inline double staccatoActiveTime(double dur, const Technique& t) {
-    return dur > 0.02 ? std::min(t.heldStaccato, std::max(0.045, dur * 0.68)) : t.heldStaccato;
+    if (dur <= 0.02) return t.heldStaccato;
+    const double stretched = t.heldStaccato + 0.18 * std::max(0.0, dur - t.heldStaccato);
+    return std::min(dur * 0.70, std::min(stretched, t.heldStaccato * 1.75));
 }
 inline double bowStopTime(int art, const Style& s, double dur, bool held, bool released, double releasedAt,
                           const Technique& t) {
@@ -77,8 +77,7 @@ inline double bowEnvelope(int art, const Style& s, double attack, int vel, doubl
     if (art == SPICCATO) {
         if (since >= t.spiccatoContact) return 0.0;
         const double u = std::clamp(since / std::max(0.01, t.spiccatoContact), 0.0, 1.0);
-        // Asymmetric bounce arch: decisive elastic compression peaking early, tapering smoothly to liftoff.
-        return std::pow(std::sin(PI * u), 0.65) * (1.16 - 0.34 * u);
+        return std::pow(std::max(0.0, std::sin(PI * u)), 0.65) * (1.16 - 0.34 * u);
     }
     double env = std::min(1.0, age / (attack * (1 + std::max(0.0, (75.0 - vel) / 25))));
     env = env * env * (3 - 2 * env);
@@ -100,7 +99,7 @@ inline Stroke bowStroke(int art, double since, double dur, const Technique& t) {
         case MARCATO:    return {1.0 + 0.85 * burst(0.07) - 0.28 * u, 1.0 + 0.85 * burst(0.020) - 0.18 * u};
         case STACCATO: {
             const double active = staccatoActiveTime(dur, t);
-            const double decelStart = std::max(0.012, active - 0.024);
+            const double decelStart = std::max(0.016, active - 0.028);
             double spdStop = 1.0;
             if (since >= active) spdStop = 0.0;
             else if (since > decelStart) {
@@ -110,10 +109,9 @@ inline Stroke bowStroke(int art, double since, double dur, const Technique& t) {
             const double frcTail = since > decelStart
                 ? 1.0 - 0.45 * std::clamp((since - decelStart) / std::max(0.012, active + 0.014 - decelStart), 0.0, 1.0)
                 : 1.0;
-            return {(1.0 + 0.80 * burst(0.028)) * spdStop, (1.0 + 1.05 * burst(0.016)) * frcTail};
+            return {(1.0 + 0.80 * burst(0.032)) * spdStop, (1.0 + 1.05 * burst(0.018)) * frcTail};
         }
         case SPICCATO: {
-            // Bow drops onto the string already in horizontal motion, gripping early before rebounding off.
             const double su = std::clamp(since / std::max(0.01, t.spiccatoContact), 0.0, 1.0);
             return {1.15 + 0.45 * std::sin(PI * su), 0.92 + 0.52 * burst(0.014) - 0.30 * su};
         }
@@ -122,7 +120,6 @@ inline Stroke bowStroke(int art, double since, double dur, const Technique& t) {
         case PONTICELLO: return {1.22, 0.58};                                      // fast light bow near bridge for glassy partials
         case SORDINO:    return {0.9, 0.85};
         case TREMOLO: {
-            // Align bow weight with active stroke velocity and ease slightly through direction turns.
             const double ph = 2.0 * PI * t.tremoloHz * since + 0.4;
             return {1.0, 0.78 + 0.40 * std::fabs(std::sin(ph))};
         }
@@ -142,14 +139,12 @@ inline double phraseSwell(double dur, double since) {
     return dur > 0.6 ? 1 + 0.18 * std::sin(PI * std::min(1.0, since / dur)) : 1;
 }
 inline double fingerChange(bool slurred, double since) {
-    // Brief left-hand finger transfer dip seated right at the note transition rather than mid-note.
     const double change = (since - 0.005) / 0.016;
     return slurred ? 1.0 - 0.055 * std::exp(-change * change) : 1.0;
 }
 inline double bowReversal(int art, double since, const Technique& t) {   // tremolo
     if (art != TREMOLO) return 1.0;
     const double phase = 2.0 * PI * t.tremoloHz * since + 0.4;
-    // Brisk wrist reversal spending minimal dead time at zero velocity, with slight up/down asymmetry.
     const double brisk = std::tanh(1.85 * std::sin(phase)) / 0.9517;
     return brisk * (0.92 + 0.08 * std::sin(2.0 * phase + 0.6));
 }

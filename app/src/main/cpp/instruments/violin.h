@@ -15,7 +15,7 @@ const Style STYLE[15] = {
     {.038,.12,1,0,.6,0,1,1,1,.985},          // 0: SUSTAIN
     {.028,.10,1,0,.8,0,1,1,.8,.985},         // 1: LEGATO
     {.048,.14,1,0,1.25,0,1,1,1,.985},        // 2: VIBRATO (reserved)
-    {.011,.078,.45,.55,0,0,1.08,1.12,1.45,.989}, // 3: STACCATO (deliberate bite, natural body-ring lift)
+    {.011,.092,.45,.55,0,0,1.08,1.12,1.45,.990}, // 3: STACCATO (deliberate bite, natural body-ring lift)
     {.004,.05,.16,.85,0,0,1.02,1.18,2.10,.9935}, // 4: SPICCATO (bouncing bow touchdown & free rebound ring)
     {.018,.055,.90,.35,.4,0,1.02,1.02,1.15,.986}, // 5: DETACHE
     {.009,.085,.82,.85,.85,0,1.16,1.14,1.65,.988}, // 6: MARCATO
@@ -31,7 +31,7 @@ const Style STYLE[15] = {
 
 constexpr double BODY_GAIN = 0.74, FORCE_LO = 0.055, HIGH_EASE = 0.20;
 static_assert(sizeof(STYLE) / sizeof(STYLE[0]) == ART_COUNT - 1, "one style per playable articulation");
-constexpr Technique VIOLIN_TECHNIQUE = {0.074, 0.095, 7.2, 8.0, 0.13, 0.06, 0.34, 1.3, 196, 3.2};
+constexpr Technique VIOLIN_TECHNIQUE = {0.074, 0.115, 7.2, 8.0, 0.13, 0.06, 0.34, 1.3, 196, 3.2};
 
 // Distinct physical open-string identities (G3, D4, A4, E5).
 struct StringProfile {
@@ -61,8 +61,6 @@ inline std::vector<float> autoBend(int midi, int start, int len, int art, int bp
     return autoBend(STYLE, midi, start, len, art, bpm, depth, rate);
 }
 
-// Physical fingerboard position glide: maps travel along real string length L = 2^(-p/12)
-// with asymmetric departure/arrival cushioning rather than symmetric synth pitch-wheel easing.
 inline double fingerboardGlide(double from, double to, double u) {
     u = std::clamp(u, 0.0, 1.0);
     const double uWarp = std::pow(u, to > from ? 1.15 : 0.88);
@@ -73,7 +71,6 @@ inline double fingerboardGlide(double from, double to, double u) {
     return -12.0 * std::log2(lNow);
 }
 
-// 4-point cubic Lagrange fractional delay read on Delay::b.
 inline double readDelay(const Delay& d, double delay) {
     delay = std::clamp(delay, 1.0, 4090.0);
     if (delay < 2.0) {
@@ -95,7 +92,6 @@ inline double readDelay(const Delay& d, double delay) {
     return ((c3 * f + c2) * f + c1) * f + c0;
 }
 
-// Violin corpus & bridge radiativity model.
 inline std::vector<Mode> bodyModes(int ch, double r) {
     const double side = ch == 0 ? -1.0 : 1.0;
     std::vector<Mode> modes;
@@ -110,20 +106,17 @@ inline std::vector<Mode> bodyModes(int ch, double r) {
         modes.emplace_back(f, q, gain * dirWeight, r);
     };
 
-    // Region A (250-620 Hz): Signature corpus/air modes.
     add(278.0, 11.5,  0.94); // A0
     add(402.0, 15.0,  0.16); // CBR
     add(468.0, 13.5,  0.88); // B1-
     add(548.0, 13.0,  1.08); // B1+
 
-    // Region B (650-1350 Hz): Restrained nasal/boxy saddle with deep inter-modal notches.
     add(685.0, 17.0,  0.23);
     add(795.0, 19.0,  0.19);
     add(920.0, 20.0,  0.22);
     add(1065.0, 21.0, 0.24);
     add(1225.0, 22.0, 0.26);
 
-    // Region C (1380-4150 Hz): Clustered polarities preserve deep antiresonances for vibrato & slide shimmer.
     add(1405.0, 24.0,  0.34);
     add(1575.0, 25.0,  0.36);
     add(1765.0, 26.0,  0.40);
@@ -138,11 +131,9 @@ inline std::vector<Mode> bodyModes(int ch, double r) {
     add(3665.0, 34.0,  0.40);
     add(3965.0, 35.0, -0.36);
 
-    // Restrained broad Bridge Hill & upper bridge-rocking response.
     add(2460.0, 2.6,  0.24);
     add(3460.0, 3.2,  0.20);
 
-    // Region D (4250-10800 Hz): Crisp upper plate modes.
     Noise hiRand{0x51A7u};
     for (double f = 4260.0; f < 10800.0 && f < 0.45 * r; f *= 1.115) {
         const double envelope = std::pow(4260.0 / f, 0.92);
@@ -213,7 +204,6 @@ struct Body {
     }
 };
 
-// Thermal + Stribeck rosin friction model with micro-asperity contact relaxation.
 struct Friction {
     bool slipping = false;
     double v0Base = 0.016;
@@ -281,7 +271,6 @@ struct String {
             d.b[(d.w - i) & 4095] = float(readDelay(old, std::max(1.0, i * from / to)));
     }
 
-    // Only the left-hand neck side retunes under a finger drop/lift; bridge distance stays fixed.
     void retune(double from, double to, double oldBrLen, double newBrLen) {
         const double fromNk = std::max(2.0, from - oldBrLen);
         const double toNk   = std::max(2.0, to - newBrLen);
@@ -302,7 +291,6 @@ struct String {
         const double inNkH = readDelay(neck, std::max(2.0, loop * (1.0 - beta)));
         const double inBrV = readDelay(ortho, std::max(2.0, loop));
 
-        // Passive 2-polarization bridge scattering matrix (tilted ~24 deg by soundpost asymmetry).
         constexpr double cosT = 0.9135, sinT = 0.4067;
         const double e1 =  cosT * inBrH + sinT * inBrV;
         const double e2 = -sinT * inBrH + cosT * inBrV;
@@ -321,7 +309,6 @@ struct String {
         orthoLp = (1.0 - poleNut) * gainNut * bowVLoss * brReflV + poleNut * orthoLp;
         ortho.write(float(-orthoLp));
 
-        // Nut/finger reflection + subtle finger-slide scraping excitation at the stopping finger.
         lpNut = (1.0 - poleNut) * gainNut * inNkH + poleNut * lpNut;
         const double apOut = dispA * lpNut + apPrevIn - dispA * apState;
         apPrevIn = lpNut;
@@ -359,7 +346,6 @@ struct String {
     }
 };
 
-// One bowed line: a single note, or a slurred chain that shares bow, vibrato and string.
 struct Offline { int push(float, float) { return 0; } double expression() const { return -1; } };
 template <class Live = Offline>
 void phrase(std::vector<float>& out, int sr, const std::vector<N>& p, int bpm, const Params& k,
@@ -597,7 +583,6 @@ void phrase(std::vector<float>& out, int sr, const std::vector<N>& p, int bpm, c
             prevTrillOffset = 0.0;
         }
 
-        // Smooth continuous high-position factor across E5 -> E7.
         const double highNorm = std::clamp((pitch - 75.0) / 25.0, 0.0, 1.0);
         const double highPos = std::clamp((pitch - 76.0) / 20.0, 0.0, 1.0);
 
@@ -644,8 +629,6 @@ void phrase(std::vector<float>& out, int sr, const std::vector<N>& p, int bpm, c
             * stringProfile.bowPosition * highBetaScale * (1.0 + std::clamp(4.0 * drift, -0.12, 0.12)),
             0.04, 0.38);
 
-        // For spiccato, let the asymmetric bounce arch shape contact force cleanly; for resting strokes,
-        // apply an early bow-weight catch so rosin grips before full acceleration.
         const double forceEnv = (lifted || n.art == SPICCATO)
             ? env
             : std::max(env, std::min(1.0, (0.38 + 0.40 * s.accent) * (age < 0.025 ? 1.0 : 0.0)));
@@ -675,7 +658,6 @@ void phrase(std::vector<float>& out, int sr, const std::vector<N>& p, int bpm, c
         const double grit = std::clamp((k.bowPressure - 0.52) * 2.08, 0.0, 1.0);
         force *= 1.0 + 0.48 * grit * grit;
         if (lifted) {
-            // Release bow grip cleanly upon lift so staccato and spiccato decay naturally through corpus resonance.
             const double liftWindow = (n.art == STACCATO || n.art == MARCATO) ? 0.55 : 0.35;
             const double c = std::min(1.0, env / liftWindow);
             force *= c * c;
@@ -785,7 +767,6 @@ void phrase(std::vector<float>& out, int sr, const std::vector<N>& p, int bpm, c
         double yString = (os == 2) ? (0.25 * prevSubY + 0.50 * subY0 + 0.25 * subY1) : subY0;
         if (os == 2) prevSubY = subY1;
 
-        // Smoothly taper pitched tone volume across C6-E7 while keeping bow noise constant.
         const double rawToneScale = std::pow(1.0 - 0.58 * highNorm, 2.0);
         const double tonePitchScale = pluck ? (0.48 + 0.52 * rawToneScale)
                                             : (n.art == PONTICELLO ? (0.22 + 0.78 * rawToneScale) : rawToneScale);
