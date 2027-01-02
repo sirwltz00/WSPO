@@ -46,18 +46,19 @@ inline double legatoTransitionTime(int semitones, float portamento, double varia
     return base * std::clamp(variation, 0.90, 1.10);
 }
 // Auto scales the glide from the destination note's duration and pitch distance.
-// Short notes start around 25%, sustained notes approach 50%, and large jumps
-// deliberately sit in the 35-40% range. Explicit presets override the estimate.
-// Auto runs stay clean finger articulations unless an explicit slide preset is chosen.
+// Runs use a crisp, fast finger glide (audible string shift without smearing).
+// Explicit Slow/Medium/Fast presets always override Auto.
 inline float portamentoAmount(const N& from, const N& to, int bpm) {
     if (to.portamento == 0) return 0.65f; // Slow
     if (to.portamento == 1) return 0.45f; // Medium
     if (to.portamento == 2) return 0.25f; // Fast
-    if (to.art == RUNS) return 0.0f;
+    const int jump = std::abs(to.midi - from.midi);
+    if (to.art == RUNS) {
+        return jump >= 3 ? float(std::clamp(0.24 + 0.015 * (jump - 3), 0.24, 0.34)) : 0.18f;
+    }
     const double seconds = std::max(0, to.len) * 15.0 / std::max(40, bpm);
     const double duration = std::clamp((seconds - 0.55) / 0.85, 0.0, 1.0);
     double amount = 0.25 + 0.25 * duration;
-    const int jump = std::abs(to.midi - from.midi);
     if (jump >= 7) amount = std::clamp(0.35 + 0.005 * (jump - 7), 0.35, 0.40);
     return float(amount);
 }
@@ -115,7 +116,7 @@ inline Stroke bowStroke(int art, double since, double dur, const Technique& t) {
             const double su = std::clamp(since / std::max(0.01, t.spiccatoContact), 0.0, 1.0);
             return {1.15 + 0.45 * std::sin(PI * su), 0.92 + 0.52 * burst(0.014) - 0.30 * su};
         }
-        case RUNS:       return {1.0 + 0.16 * burst(0.025), 1.0 + 0.24 * burst(0.014)};
+        case RUNS:       return {1.0 + 0.12 * burst(0.025), 1.0 + 0.16 * burst(0.014)};
         case TASTO:      return {1.35, 0.55};                                      // airy flautando
         case PONTICELLO: return {1.22, 0.58};                                      // fast light bow near bridge for glassy partials
         case SORDINO:    return {0.9, 0.85};
@@ -139,8 +140,9 @@ inline double phraseSwell(double dur, double since) {
     return dur > 0.6 ? 1 + 0.18 * std::sin(PI * std::min(1.0, since / dur)) : 1;
 }
 inline double fingerChange(bool slurred, double since) {
-    const double change = (since - 0.005) / 0.016;
-    return slurred ? 1.0 - 0.055 * std::exp(-change * change) : 1.0;
+    // Crisp left-hand finger transfer notch at note boundary so rapid runs articulate cleanly.
+    const double change = (since - 0.005) / 0.014;
+    return slurred ? 1.0 - 0.085 * std::exp(-change * change) : 1.0;
 }
 inline double bowReversal(int art, double since, const Technique& t) {   // tremolo
     if (art != TREMOLO) return 1.0;
